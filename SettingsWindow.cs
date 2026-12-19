@@ -234,7 +234,19 @@ public sealed class SettingsWindow : Window
 			Width = 100,
 		});
 		_grid.Columns.Add(new DataGridTextColumn { Header = "Label (optional)", Binding = new Binding(nameof(Milestone.Name)) { TargetNullValue = "" }, Width = new DataGridLength(1, DataGridLengthUnitType.Star), EditingElementStyle = Theme.Style("GridEditBox") });
-		_grid.Columns.Add(new DataGridTextColumn { Header = "Reference", Binding = new Binding(nameof(Milestone.Reference)) { TargetNullValue = "" }, Width = 90, EditingElementStyle = Theme.Style("GridEditBox") });
+		_grid.Columns.Add(new DataGridTextColumn { Header = "Reference", Binding = new Binding(nameof(Milestone.Reference)) { TargetNullValue = "" }, Width = 78, EditingElementStyle = Theme.Style("GridEditBox") });
+
+		// A reference is gems on a Time row and seconds on every other, so each row says which.
+		Style unit = new(typeof(TextBlock));
+		unit.Setters.Add(new Setter(TextBlock.ForegroundProperty, Theme.Brush("Dim")));
+		_grid.Columns.Add(new DataGridTextColumn
+		{
+			Header = "in",
+			Binding = new Binding(nameof(Milestone.ReferenceUnit)) { Mode = BindingMode.OneWay },
+			IsReadOnly = true,
+			Width = 72,
+			ElementStyle = unit,
+		});
 
 		StackPanel rowButtons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
 		rowButtons.Children.Add(SmallButton("Add", () =>
@@ -280,7 +292,9 @@ public sealed class SettingsWindow : Window
 		{
 			Text = "Type and Target say what has to happen: Level 2 to 4, a number of Gems or Kills, or a Time in seconds. " +
 				"For Kills, \"Kills of\" can narrow it to one enemy, such as 1 Gigapede. " +
-				"Reference is the time to get there by, or for a Time row the gems to have by then; the overlay shows how far ahead or behind you are. " +
+				"Reference is what to compare against, and the column after it gives its unit: for a Time row, the gems to have by then; " +
+				"for every other row, the seconds to get there by (Level 3 with a reference of 174 means level 3 by 174 seconds). " +
+				"The overlay shows how far ahead or behind you are. " +
 				"Leave Reference empty to track a milestone without comparing.",
 			TextWrapping = TextWrapping.Wrap,
 			Foreground = Theme.Brush("Dim"),

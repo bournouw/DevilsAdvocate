@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json.Serialization;
@@ -19,9 +20,33 @@ public enum MilestoneKind
 }
 
 /// <summary>One split: something to reach in a run, with an optional value from a reference run to compare against.</summary>
-public sealed class Milestone
+public sealed class Milestone : INotifyPropertyChanged
 {
-	public MilestoneKind Kind { get; set; }
+	private MilestoneKind _kind;
+
+	/// <summary>Raised when the kind changes, so the settings table can show the reference's new unit.</summary>
+	public event PropertyChangedEventHandler? PropertyChanged;
+
+	public MilestoneKind Kind
+	{
+		get => _kind;
+		set
+		{
+			if (_kind == value)
+				return;
+
+			_kind = value;
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Kind)));
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ReferenceUnit)));
+		}
+	}
+
+	/// <summary>
+	/// What <see cref="Reference"/> counts for this kind of milestone: gems to hold at a time mark,
+	/// or the seconds to reach a level, gem count or kill count by.
+	/// </summary>
+	[JsonIgnore]
+	public string ReferenceUnit => Kind == MilestoneKind.Time ? "gems" : "seconds";
 	/// <summary>Hand level, gem count, kill count, or seconds, depending on <see cref="Kind"/>.</summary>
 	public double Value { get; set; }
 	/// <summary>For Kills only: count kills of this enemy alone. Null counts every enemy.</summary>
