@@ -80,7 +80,7 @@ If you play a custom spawnset, edit the list to match.
 
 ### Building milestones from a replay
 
-Click the taskbar button to open the settings window, then under **Milestones**:
+Click the taskbar button to open the app's window. Settings are on its left side; under **Milestones**:
 
 - **Leaderboard:** enter a rank and press **Build from this player's replay**. The overlay downloads that player's replay from the game's public leaderboard and builds milestones from it: each level-up, the gems they had at every dagger threshold (60, 120, 250, 500, 1000 seconds) and every 100 seconds, and a last split at their final time.
 - **Replay file:** press **Build from a replay file…** and pick a `.ddreplay`.
@@ -88,13 +88,13 @@ Click the taskbar button to open the settings window, then under **Milestones**:
 
 Press **Apply and save** to use the result. Kill counts can't be read from a replay, so Kills milestones only ever have the reference you type in.
 
-<img src="docs/settings.png" width="520" alt="The settings window">
+<img src="docs/settings.png" width="520" alt="The settings side of the window">
 
 ## Progress graph
 
-Every run you finish while Devil's Advocate is open is added to a log on your PC. Press **Progress graph** in the settings window to see it:
+Every run you finish while Devil's Advocate is open is added to a log on your PC. The right side of the app's window graphs it, next to the settings:
 
-<img src="docs/progress.png" width="780" alt="The progress window: run lengths over time, one run's gems against the targets, and a milestone table">
+<img src="docs/window.png" width="900" alt="The app window: settings on the left, progress graphs on the right">
 
 - **Time survived, run by run.** One dot per run, oldest on the left, with a line for your best so far. Each time milestone is a dashed line across the graph, and the next one past your best is picked out.
 - **Gems through one run.** The picked run in red and your best run in grey, over the gem targets from the milestone list. Above the dashed line is ahead of target. Diamonds mark deadlines for a level or a gem count. Click a dot in the first graph to look at another run; hover either graph for the numbers.
@@ -120,7 +120,7 @@ Or double-click `build.bat`, which builds a single exe into `publish\` and start
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
 ```
 
-You can start it before or after the game. It starts minimized on the taskbar with the overlay showing "Waiting for Devil Daggers…"; click the taskbar button for settings. Only one copy runs at a time: starting it again opens the running copy's settings window, and replaces that copy if it has stopped responding.
+You can start it before or after the game. It starts minimized on the taskbar with the overlay showing "Waiting for Devil Daggers…"; click the taskbar button for the settings and your progress graphs. Only one copy runs at a time: starting it again opens the running copy's settings window, and replaces that copy if it has stopped responding.
 
 ## Fullscreen
 
@@ -138,7 +138,7 @@ For a fullscreen look, set the game to windowed and press **Ctrl+Shift+F11**: th
 
 ## Settings
 
-Click the taskbar button to open the settings window. Everything is in it: which edge of the game the panel sits on and how far in, its width, size and opacity, which sections to show, how many milestone and spawn rows, the spawn warning, and the milestone list. **Apply and save** writes them to `overlay.json` next to the exe.
+Click the taskbar button to open the app's window. The left side has every setting: which edge of the game the panel sits on and how far in, its width, size and opacity, which sections to show, how many milestone and spawn rows, the spawn warning, and the milestone list. **Apply and save** writes them to `overlay.json` next to the exe.
 
 Two settings are only in that file: `X` pins the panel at a fixed screen position instead of following the game window, and `SpawnsetPath` forces a specific spawnset file.
 

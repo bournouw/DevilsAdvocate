@@ -13,8 +13,9 @@ namespace DevilsAdvocate;
 /// <summary>
 /// The player's logged runs as graphs: how long each run lasted, with the milestones drawn across it,
 /// and one run's gems through time against the milestone targets, with a table of the differences.
+/// It fills the right-hand side of the app's window.
 /// </summary>
-public sealed class ProgressWindow : Window
+public sealed class ProgressView : ContentControl
 {
 	private IReadOnlyList<Milestone> _milestones;
 	private readonly bool _live;
@@ -29,7 +30,7 @@ public sealed class ProgressWindow : Window
 	private readonly StackPanel _charts = new();
 	private readonly TextBlock _empty = new()
 	{
-		Text = "No runs logged yet. Play a run with Devil's Advocate open and it will appear here when you die. " +
+		Text = "Your progress will be graphed here. No runs are logged yet: play a run with Devil's Advocate open and it will appear when you die. " +
 			"Runs you have saved as replays in the game can be brought in with the button below.",
 		TextWrapping = TextWrapping.Wrap,
 		Foreground = Theme.Brush("Dim"),
@@ -40,22 +41,13 @@ public sealed class ProgressWindow : Window
 
 	/// <param name="milestones">The milestone list to draw over the graphs.</param>
 	/// <param name="runs">Runs to show. Null reads the log and keeps up with it as runs are added.</param>
-	public ProgressWindow(IReadOnlyList<Milestone> milestones, IReadOnlyList<RunRecord>? runs = null)
+	public ProgressView(IReadOnlyList<Milestone> milestones, IReadOnlyList<RunRecord>? runs = null)
 	{
 		_milestones = milestones;
 		_live = runs == null;
 		_runs = runs?.ToList() ?? RunLog.Load();
 		_selected = _runs.Count - 1;
-
-		Title = "Devil's Advocate progress";
-		Theme.Apply(this);
-		ShowInTaskbar = false;
-		MinWidth = 760;
-		MinHeight = 420;
-		Rect work = SystemParameters.WorkArea;
-		Width = Math.Min(1040, work.Width - 40);
-		Height = Math.Min(1000, work.Height - 40);
-		WindowStartupLocation = WindowStartupLocation.CenterScreen;
+		Focusable = false;
 
 		_history.RunPicked += index =>
 		{
@@ -100,11 +92,9 @@ public sealed class ProgressWindow : Window
 		root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body });
 		Content = root;
 
+		// The view lasts as long as the app does, so it never needs to stop listening.
 		if (_live)
-		{
 			RunLog.Changed += OnLogChanged;
-			Closed += (_, _) => RunLog.Changed -= OnLogChanged;
-		}
 
 		Refresh();
 	}

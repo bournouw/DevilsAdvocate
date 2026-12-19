@@ -14,16 +14,20 @@ using Microsoft.Win32;
 namespace DevilsAdvocate;
 
 /// <summary>
-/// The app's taskbar window. It owns the overlay, and everything about the overlay is set up here:
+/// The app's taskbar window. It owns the overlay. On the left, everything about the overlay is set up:
 /// layout, the milestone list, and building milestones from a leaderboard replay or a replay file.
+/// On the right are the graphs of the player's logged runs.
 /// </summary>
 public sealed class SettingsWindow : Window
 {
+	/// <summary>Width of the settings column; the progress graphs take the rest of the window.</summary>
+	private const double SettingsWidth = 680;
+
 	private OverlayConfig _config;
 	private OverlayWindow _overlay;
 	private string? _referenceName;
 	private bool _placed;
-	private ProgressWindow? _progress;
+	private readonly ProgressView _progress;
 	private readonly ObservableCollection<Milestone> _rows = [];
 
 	private readonly ComboBox _side = new() { Width = 120 };
@@ -50,14 +54,17 @@ public sealed class SettingsWindow : Window
 	private readonly TextBlock _statusText = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
 	private readonly List<Button> _buildButtons = [];
 
-	public SettingsWindow(OverlayConfig config)
+	/// <param name="config">The saved settings.</param>
+	/// <param name="runs">Runs for the progress graphs. Null uses the run log and keeps up with it.</param>
+	public SettingsWindow(OverlayConfig config, IReadOnlyList<RunRecord>? runs = null)
 	{
 		_config = config;
 
 		Title = "Devil's Advocate";
 		Theme.Apply(this);
-		MinWidth = 560;
+		MinWidth = SettingsWidth + 520;
 		MinHeight = 420;
+		_progress = new ProgressView(config.Milestones ?? MilestoneBuilder.Defaults(), runs);
 		// Starts on the taskbar, out of the way; click the taskbar button to open it.
 		WindowState = WindowState.Minimized;
 		StateChanged += (_, _) => PlaceOnFirstOpen();
@@ -94,26 +101,10 @@ public sealed class SettingsWindow : Window
 
 		_placed = true;
 		Rect work = SystemParameters.WorkArea;
-		Width = Math.Min(700, work.Width - 40);
+		Width = Math.Min(SettingsWidth + 1000, work.Width - 40);
 		Height = Math.Min(1000, work.Height - 40);
 		Left = work.Left + (work.Width - Width) / 2;
 		Top = work.Top + (work.Height - Height) / 2;
-	}
-
-	/// <summary>Opens the graphs of logged runs, drawn against the milestone list the overlay is using.</summary>
-	private void ShowProgress()
-	{
-		if (_progress != null)
-		{
-			if (_progress.WindowState == WindowState.Minimized)
-				_progress.WindowState = WindowState.Normal;
-			_progress.Activate();
-			return;
-		}
-
-		_progress = new ProgressWindow(_config.Milestones ?? MilestoneBuilder.Defaults()) { Owner = this };
-		_progress.Closed += (_, _) => _progress = null;
-		_progress.Show();
 	}
 
 	private static TextBox Number() => new() { Width = 70, VerticalContentAlignment = VerticalAlignment.Center };
@@ -177,23 +168,27 @@ public sealed class SettingsWindow : Window
 		Button quit = new() { Content = "Quit", Padding = new Thickness(16, 5, 16, 5), Margin = new Thickness(8, 0, 0, 0) };
 		quit.Click += (_, _) => Close();
 
-		Button progress = new() { Content = "Progress graph", Padding = new Thickness(16, 5, 16, 5), Margin = new Thickness(8, 0, 0, 0) };
-		progress.Click += (_, _) => ShowProgress();
-
 		DockPanel footer = new() { Margin = new Thickness(12, 8, 12, 12) };
 		DockPanel.SetDock(quit, Dock.Right);
 		DockPanel.SetDock(apply, Dock.Right);
-		DockPanel.SetDock(progress, Dock.Right);
 		footer.Children.Add(quit);
 		footer.Children.Add(apply);
-		footer.Children.Add(progress);
 		footer.Children.Add(_statusText);
 
 		DockPanel root = new();
 		DockPanel.SetDock(footer, Dock.Bottom);
 		root.Children.Add(footer);
 		root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = sections });
-		return root;
+
+		// Settings on the left at a fixed width; the progress graphs get everything to the right of them.
+		Border progress = new() { BorderBrush = Theme.Brush("Edge"), BorderThickness = new Thickness(1, 0, 0, 0), Child = _progress };
+		Grid split = new();
+		split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SettingsWidth) });
+		split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		Grid.SetColumn(progress, 1);
+		split.Children.Add(root);
+		split.Children.Add(progress);
+		return split;
 	}
 
 	private UIElement BuildMilestones()
@@ -398,7 +393,7 @@ public sealed class SettingsWindow : Window
 		_overlay.Close();
 		_overlay = new OverlayWindow(next);
 		_overlay.Show();
-		_progress?.SetMilestones(next.Milestones ?? MilestoneBuilder.Defaults());
+		_progress.SetMilestones(next.Milestones ?? MilestoneBuilder.Defaults());
 
 		try
 		{
