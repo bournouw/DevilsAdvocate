@@ -1,0 +1,6 @@
+bin/
+obj/
+publish/
+build.log
+.vs/
+*.user

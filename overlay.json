@@ -1,0 +1,14 @@
+{
+  "Side": "right",
+  "Gap": null,
+  "Y": 40,
+  "X": null,
+  "Lookahead": 4,
+  "Scale": 1.0,
+  "Opacity": 0.85,
+  "WarnSeconds": 3.0,
+  "SpawnCue": true,
+  "ShowAccuracy": true,
+  "ShowInReplays": true,
+  "SpawnsetPath": null
+}
