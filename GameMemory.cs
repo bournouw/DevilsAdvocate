@@ -23,8 +23,32 @@ public readonly record struct GameStats(
 	byte[] SurvivalHash,
 	float LevelUpTime2 = 0,
 	float LevelUpTime3 = 0,
-	float LevelUpTime4 = 0)
+	float LevelUpTime4 = 0,
+	int[]? KillsByType = null)
 {
+	/// <summary>
+	/// Kills of one enemy type so far. <see cref="KillsByType"/> is in the game's own order:
+	/// Skull I-III, Spiderling, Skull IV, Squid I-III, Centipede, Gigapede, Spider I-II, Leviathan, Orb, Thorn, Ghostpede, Spider egg.
+	/// </summary>
+	public int KillsOf(Enemy enemy)
+	{
+		int index = enemy switch
+		{
+			Enemy.SquidI => 5,
+			Enemy.SquidII => 6,
+			Enemy.SquidIII => 7,
+			Enemy.Centipede => 8,
+			Enemy.Gigapede => 9,
+			Enemy.SpiderI => 10,
+			Enemy.SpiderII => 11,
+			Enemy.Leviathan => 12,
+			Enemy.Thorn => 14,
+			Enemy.Ghostpede => 15,
+			_ => -1,
+		};
+		return index >= 0 && KillsByType != null && index < KillsByType.Length ? KillsByType[index] : 0;
+	}
+
 	/// <summary>Timer value when hand level 2, 3 or 4 was reached, or 0 if it hasn't been yet.</summary>
 	public float LevelUpTime(int level) => level switch
 	{
@@ -144,6 +168,11 @@ public sealed class GameMemory : IDisposable
 		if (!_buffer.AsSpan(0, Marker.Length).SequenceEqual(Marker))
 			return false; // block moved or game is shutting down
 
+		// 17 per-enemy kill counts, two bytes each, starting at 134.
+		int[] killsByType = new int[17];
+		for (int i = 0; i < killsByType.Length; i++)
+			killsByType[i] = BitConverter.ToUInt16(_buffer, 134 + 2 * i);
+
 		stats = new GameStats(
 			Timer: BitConverter.ToSingle(_buffer, 52),
 			Gems: BitConverter.ToInt32(_buffer, 56),
@@ -157,7 +186,8 @@ public sealed class GameMemory : IDisposable
 			SurvivalHash: _buffer.AsSpan(208, 16).ToArray(),
 			LevelUpTime2: BitConverter.ToSingle(_buffer, 224),
 			LevelUpTime3: BitConverter.ToSingle(_buffer, 228),
-			LevelUpTime4: BitConverter.ToSingle(_buffer, 232));
+			LevelUpTime4: BitConverter.ToSingle(_buffer, 232),
+			KillsByType: killsByType);
 		return true;
 	}
 

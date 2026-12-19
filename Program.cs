@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -26,7 +28,7 @@ public sealed class OverlayConfig
 	// Splits
 	public bool ShowSplits { get; set; } = true;
 	/// <summary>How many milestone rows are visible at once; the list scrolls as the run goes on.</summary>
-	public int SplitRows { get; set; } = 8;
+	public int SplitRows { get; set; } = 10;
 	public bool ShowTimer { get; set; } = true;
 	/// <summary>Label for the run the milestones are compared against.</summary>
 	public string? ReferenceName { get; set; }
@@ -78,17 +80,152 @@ public sealed class OverlayConfig
 
 public static class Program
 {
+	private const string MutexName = "DevilsAdvocate.SingleInstance";
+	private const string ShowEventName = "DevilsAdvocate.ShowSettings";
+	private const string ShownEventName = "DevilsAdvocate.SettingsShown";
+
+	[DllImport("user32.dll")]
+	private static extern bool AllowSetForegroundWindow(int processId);
+
 	[STAThread]
 	public static void Main()
 	{
-		// A second copy would draw a second overlay on top of the first and fight it for the hotkeys.
-		using Mutex mutex = new(true, "DevilsAdvocate.SingleInstance", out bool isFirst);
+		// Only one copy runs: a second would draw a second overlay on top of the first and fight it for the hotkeys.
+		Mutex mutex = new(true, MutexName, out bool isFirst);
 		if (!isFirst)
-			return;
+		{
+			// Starting it again opens the running copy's settings window. If that copy doesn't answer,
+			// it's stuck or has lost its windows, so it's replaced rather than left blocking every launch.
+			if (AskRunningCopyToShow())
+				return;
 
+			EndOtherCopies();
+			try
+			{
+				if (!mutex.WaitOne(TimeSpan.FromSeconds(5)))
+					return;
+			}
+			catch (AbandonedMutexException)
+			{
+				// The copy that was ended held the mutex; it's ours now.
+			}
+		}
+
+		// Created before anything slow, so a second launch during startup finds them and waits.
+		EventWaitHandle show = new(false, EventResetMode.AutoReset, ShowEventName);
+		EventWaitHandle shown = new(false, EventResetMode.AutoReset, ShownEventName);
+
+		AppDomain.CurrentDomain.UnhandledException += (_, e) => LogAndExit(e.ExceptionObject as Exception);
 		Application app = new() { ShutdownMode = ShutdownMode.OnMainWindowClose };
+		app.DispatcherUnhandledException += (_, e) =>
+		{
+			e.Handled = true;
+			LogAndExit(e.Exception);
+		};
+
 		SettingsWindow settings = new(OverlayConfig.Load());
 		app.MainWindow = settings;
+		settings.SourceInitialized += (_, _) => ListenForSecondLaunch(settings, show, shown);
 		app.Run(settings);
+
+		GC.KeepAlive(mutex);
+		// The window is gone, so the process goes too, whatever else might still be running in it.
+		Environment.Exit(0);
+	}
+
+	/// <summary>Signals the running copy and waits for it to say its settings window is open.</summary>
+	private static bool AskRunningCopyToShow()
+	{
+		// The other copy may still be starting, so give its signals a moment to exist.
+		EventWaitHandle? show = null, shown = null;
+		for (int attempt = 0; attempt < 30; attempt++)
+		{
+			if (EventWaitHandle.TryOpenExisting(ShowEventName, out show) && EventWaitHandle.TryOpenExisting(ShownEventName, out shown))
+				break;
+			show?.Dispose();
+			show = null;
+			Thread.Sleep(100);
+		}
+
+		if (show == null || shown == null)
+			return false;
+
+		using (show)
+		using (shown)
+		{
+			AllowSetForegroundWindow(-1); // let the other copy bring its window to the front
+			shown.Reset();
+			show.Set();
+			return shown.WaitOne(TimeSpan.FromSeconds(4));
+		}
+	}
+
+	private static void ListenForSecondLaunch(SettingsWindow settings, EventWaitHandle show, EventWaitHandle shown)
+	{
+		Thread listener = new(() =>
+		{
+			while (true)
+			{
+				show.WaitOne();
+				try
+				{
+					settings.Dispatcher.Invoke(settings.OpenFromSecondLaunch);
+					shown.Set();
+				}
+				catch
+				{
+					// The settings window or its dispatcher is gone, so this copy is a leftover: end it
+					// and let the new launch take over.
+					Environment.Exit(0);
+				}
+			}
+		})
+		{
+			IsBackground = true,
+			Name = "Second launch listener",
+		};
+		listener.Start();
+	}
+
+	private static void EndOtherCopies()
+	{
+		using Process current = Process.GetCurrentProcess();
+		foreach (Process other in Process.GetProcessesByName(current.ProcessName))
+		{
+			try
+			{
+				if (other.Id != current.Id)
+				{
+					other.Kill();
+					other.WaitForExit(3000);
+				}
+			}
+			catch
+			{
+				// Already gone, or not ours to end.
+			}
+			finally
+			{
+				other.Dispose();
+			}
+		}
+	}
+
+	/// <summary>An error nothing else handled: record it, tell the user, and close rather than carry on half-working.</summary>
+	private static void LogAndExit(Exception? exception)
+	{
+		string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DevilsAdvocate", "error.log");
+		try
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+			File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\n{exception}\n\n");
+			MessageBox.Show($"Devil's Advocate ran into a problem and has to close.\n\nDetails were saved to:\n{path}", "Devil's Advocate", MessageBoxButton.OK, MessageBoxImage.Error);
+		}
+		catch
+		{
+			// Nothing more can be done; still close.
+		}
+
+		Environment.Exit(1);
 	}
 }

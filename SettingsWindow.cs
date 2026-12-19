@@ -68,6 +68,17 @@ public sealed class SettingsWindow : Window
 		Closed += (_, _) => _overlay.Close();
 	}
 
+	/// <summary>Opens this window when the exe is started again while this copy is running. Throws if the window has been closed.</summary>
+	public void OpenFromSecondLaunch()
+	{
+		if (PresentationSource.FromVisual(this) == null)
+			throw new InvalidOperationException("The settings window is closed.");
+
+		if (WindowState == WindowState.Minimized)
+			WindowState = WindowState.Normal;
+		Activate();
+	}
+
 	/// <summary>
 	/// A window created minimized gets whatever size and position Windows picks when it's first restored,
 	/// so the real size is set at that moment: centred on the primary screen and no taller than it.
@@ -169,7 +180,14 @@ public sealed class SettingsWindow : Window
 			SelectedItemBinding = new Binding(nameof(Milestone.Kind)),
 			Width = 80,
 		});
-		_grid.Columns.Add(new DataGridTextColumn { Header = "Target", Binding = new Binding(nameof(Milestone.Value)), Width = 80 });
+		_grid.Columns.Add(new DataGridTextColumn { Header = "Target", Binding = new Binding(nameof(Milestone.Value)), Width = 70 });
+		_grid.Columns.Add(new DataGridComboBoxColumn
+		{
+			Header = "Kills of",
+			ItemsSource = new[] { MilestoneBuilder.AnyEnemy }.Concat(MilestoneBuilder.EnemyChoices.Keys).ToArray(),
+			SelectedItemBinding = new Binding(nameof(Milestone.EnemyChoice)),
+			Width = 100,
+		});
 		_grid.Columns.Add(new DataGridTextColumn { Header = "Label (optional)", Binding = new Binding(nameof(Milestone.Name)) { TargetNullValue = "" }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
 		_grid.Columns.Add(new DataGridTextColumn { Header = "Reference", Binding = new Binding(nameof(Milestone.Reference)) { TargetNullValue = "" }, Width = 90 });
 
@@ -216,7 +234,8 @@ public sealed class SettingsWindow : Window
 		panel.Children.Add(new TextBlock
 		{
 			Text = "Type and Target say what has to happen: Level 2 to 4, a number of Gems or Kills, or a Time in seconds. " +
-				"Reference is what the run you're comparing against did: the time it got there, or for a Time row how many gems it had by then. " +
+				"For Kills, \"Kills of\" can narrow it to one enemy, such as 1 Gigapede. " +
+				"Reference is the time to get there by, or for a Time row the gems to have by then; the overlay shows how far ahead or behind you are. " +
 				"Leave Reference empty to track a milestone without comparing.",
 			TextWrapping = TextWrapping.Wrap,
 			Foreground = Brushes.DimGray,
@@ -291,13 +310,15 @@ public sealed class SettingsWindow : Window
 	{
 		_rows.Clear();
 		foreach (Milestone m in milestones)
-			_rows.Add(new Milestone { Kind = m.Kind, Value = m.Value, Name = m.Name, Reference = m.Reference });
+			_rows.Add(new Milestone { Kind = m.Kind, Value = m.Value, Enemy = m.Enemy, Name = m.Name, Reference = m.Reference });
 	}
 
 	private void SetReference(string? name)
 	{
 		_referenceName = string.IsNullOrWhiteSpace(name) ? null : name;
-		_referenceLabel.Text = _referenceName == null ? "Comparing against: nothing yet" : "Comparing against: " + _referenceName;
+		_referenceLabel.Text = _referenceName == null
+			? "Not comparing against a replay. The built-in list is a road map to 500 seconds; edit it, or build a list from a replay below."
+			: "Comparing against: " + _referenceName;
 	}
 
 	/// <summary>Finishes any cell being edited so the table's values are current. False if the cell holds something that can't be used.</summary>
@@ -383,7 +404,14 @@ public sealed class SettingsWindow : Window
 				return false;
 			}
 
-			milestones.Add(new Milestone { Kind = m.Kind, Value = m.Value, Name = string.IsNullOrWhiteSpace(m.Name) ? null : m.Name!.Trim(), Reference = m.Reference });
+			milestones.Add(new Milestone
+			{
+				Kind = m.Kind,
+				Value = m.Value,
+				Enemy = m.Kind == MilestoneKind.Kills ? m.Enemy : null,
+				Name = string.IsNullOrWhiteSpace(m.Name) ? null : m.Name!.Trim(),
+				Reference = m.Reference,
+			});
 		}
 
 		config.Side = _side.SelectedIndex == 1 ? "left" : "right";
@@ -401,7 +429,8 @@ public sealed class SettingsWindow : Window
 		config.SpawnCue = _cue.IsChecked == true;
 		config.ShowAccuracy = _accuracy.IsChecked == true;
 		config.ShowInReplays = _replays.IsChecked == true;
-		config.Milestones = milestones;
+		// The built-in list unchanged isn't stored, so it keeps following the app's defaults.
+		config.Milestones = _referenceName == null && MilestoneBuilder.IsDefault(milestones) ? null : milestones;
 		config.ReferenceName = _referenceName;
 		return true;
 	}

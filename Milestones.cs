@@ -24,6 +24,8 @@ public sealed class Milestone
 	public MilestoneKind Kind { get; set; }
 	/// <summary>Hand level, gem count, kill count, or seconds, depending on <see cref="Kind"/>.</summary>
 	public double Value { get; set; }
+	/// <summary>For Kills only: count kills of this enemy alone. Null counts every enemy.</summary>
+	public Enemy? Enemy { get; set; }
 	/// <summary>Custom label. Null uses a generated one.</summary>
 	public string? Name { get; set; }
 	/// <summary>
@@ -37,9 +39,18 @@ public sealed class Milestone
 	{
 		MilestoneKind.Level => $"Level {Value:0}",
 		MilestoneKind.Gems => $"{Value:0} gems",
+		MilestoneKind.Kills when Enemy is Enemy enemy => $"{Value:0} {EnemyInfo.Name(enemy)} killed",
 		MilestoneKind.Kills => $"{Value:0} kills",
 		_ => MilestoneBuilder.TimeName(Value),
 	};
+
+	/// <summary>The enemy as text for the settings table, where "Any enemy" stands for none chosen.</summary>
+	[JsonIgnore]
+	public string EnemyChoice
+	{
+		get => Enemy is Enemy enemy ? EnemyInfo.Name(enemy) : MilestoneBuilder.AnyEnemy;
+		set => Enemy = MilestoneBuilder.EnemyChoices.TryGetValue(value ?? "", out Enemy enemy) ? enemy : null;
+	}
 
 	/// <summary>True when a bigger measured value is the better one (gems by a time), false when smaller is better (time to reach something).</summary>
 	[JsonIgnore]
@@ -69,18 +80,63 @@ public static class MilestoneBuilder
 		return seconds.ToString("0.####", CultureInfo.InvariantCulture) + "s";
 	}
 
-	/// <summary>The list used until the user builds or writes their own: level-ups and dagger thresholds, with nothing to compare against.</summary>
+	public const string AnyEnemy = "Any enemy";
+
+	/// <summary>Enemy names as shown in the settings table, mapped back to the enemy.</summary>
+	public static readonly IReadOnlyDictionary<string, Enemy> EnemyChoices = new[]
+	{
+		Enemy.SquidI, Enemy.SquidII, Enemy.SquidIII, Enemy.SpiderI, Enemy.SpiderII,
+		Enemy.Centipede, Enemy.Gigapede, Enemy.Ghostpede, Enemy.Leviathan, Enemy.Thorn,
+	}.ToDictionary(EnemyInfo.Name);
+
+	/// <summary>
+	/// The list used until the user builds or writes their own: a road map to 500 seconds on the standard
+	/// spawnset. The time marks are the spawns that shape the run, and each shows the gems held when it
+	/// arrives. The three with a reference are things to have by a deadline: level 3 before the second
+	/// Centipede (174s), level 4 by the first Spider II (274s), and one Gigapede dead before the Squid III
+	/// trio (304s). The deadlines follow the "Devil Daggers Achievement Guide" video:
+	/// https://www.youtube.com/watch?v=j6WUFM0UA6o
+	/// </summary>
 	public static List<Milestone> Defaults() =>
 	[
 		new() { Kind = MilestoneKind.Level, Value = 2 },
-		new() { Kind = MilestoneKind.Time, Value = 60 },
-		new() { Kind = MilestoneKind.Level, Value = 3 },
-		new() { Kind = MilestoneKind.Time, Value = 120 },
-		new() { Kind = MilestoneKind.Level, Value = 4 },
-		new() { Kind = MilestoneKind.Time, Value = 250 },
-		new() { Kind = MilestoneKind.Time, Value = 500 },
-		new() { Kind = MilestoneKind.Time, Value = 1000 },
+		Spawn(39, "Spider I"),
+		Spawn(114, "Centipede"),
+		new() { Kind = MilestoneKind.Level, Value = 3, Reference = 174 },
+		Spawn(174, "Centipede + Spiders"),
+		Spawn(229, "Squid swarm"),
+		Spawn(259, "Gigapede trio"),
+		Spawn(274, "Spider II"),
+		new() { Kind = MilestoneKind.Level, Value = 4, Reference = 275 },
+		new() { Kind = MilestoneKind.Kills, Enemy = Enemy.Gigapede, Value = 1, Name = "Gigapede dead", Reference = 304 },
+		Spawn(304, "Squid III trio"),
+		Spawn(350, "Leviathan"),
+		Spawn(412, "Gigapede"),
+		Spawn(442, "Ghostpede"),
+		Spawn(456, "Loop wave"),
+		Spawn(500, "Devil dagger"),
 	];
+
+	/// <summary>True when a list is the built-in one unchanged, so it needn't be stored as a custom list.</summary>
+	public static bool IsDefault(IReadOnlyList<Milestone> milestones)
+	{
+		List<Milestone> defaults = Defaults();
+		if (milestones.Count != defaults.Count)
+			return false;
+
+		for (int i = 0; i < defaults.Count; i++)
+		{
+			Milestone a = milestones[i], b = defaults[i];
+			if (a.Kind != b.Kind || a.Value != b.Value || a.Enemy != b.Enemy || a.Name != b.Name || a.Reference != b.Reference)
+				return false;
+		}
+
+		return true;
+	}
+
+	/// <summary>A time mark named for what spawns then. The time leads so it survives if the label is cut short.</summary>
+	private static Milestone Spawn(double seconds, string what) =>
+		new() { Kind = MilestoneKind.Time, Value = seconds, Name = $"{seconds:0}s {what}" };
 
 	/// <summary>
 	/// Builds a full list from a replay: each level-up the run reached, its gems at every dagger threshold
@@ -223,7 +279,7 @@ public sealed class SplitTracker
 					Mark(s, stats.LevelUpTime((int)m.Value));
 					break;
 				case MilestoneKind.Gems when m.Value > 0 && stats.Gems >= m.Value:
-				case MilestoneKind.Kills when m.Value > 0 && stats.Kills >= m.Value:
+				case MilestoneKind.Kills when m.Value > 0 && (m.Enemy is Enemy enemy ? stats.KillsOf(enemy) : stats.Kills) >= m.Value:
 					Mark(s, stats.Timer);
 					break;
 				case MilestoneKind.Time when stats.Timer >= m.Value:

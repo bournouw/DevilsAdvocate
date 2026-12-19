@@ -33,10 +33,39 @@ A milestone is something to reach in a run:
 |---|---|---|---|
 | Level | You reach hand level 2, 3 or 4 | The time it happened | Earlier |
 | Gems | You've collected that many gems | The time it happened | Earlier |
-| Kills | You've killed that many enemies | The time it happened | Earlier |
+| Kills | You've killed that many enemies, of any kind or of one kind | The time it happened | Earlier |
 | Time | The timer reaches that many seconds | Your gems at that moment | More |
 
-Each milestone can have a **reference** value to compare against. You can type these in yourself, or build the whole list from a replay.
+Each milestone can have a **reference** value to compare against: a time to get there by, or for a Time milestone the gems to have by then. You can type these in yourself, or build the whole list from a replay.
+
+### The built-in list: the road to 500
+
+<img src="docs/roadmap-run.png" width="300" align="right" alt="The built-in list partway through a run">
+
+Out of the box the milestones are a road map to the 500-second achievement on the standard spawnset. The time marks are the spawns that shape the run, and each one shows the gems you had when it arrived. Three rows are things to have by a deadline, taken from the [Devil Daggers Achievement Guide](https://www.youtube.com/watch?v=j6WUFM0UA6o) video.
+
+| Milestone | Why it's there |
+|---|---|
+| Level 2 | First hand upgrade, at 10 gems |
+| 39s Spider I | First spider, with the first Squid II |
+| 114s Centipede | First Centipede |
+| **Level 3 by 174s** | The second Centipede arrives with three spiders; with level 3 it usually dies in one pass |
+| 174s Centipede + Spiders | |
+| 229s Squid swarm | Six Squid I, then three Squid II and a Squid III |
+| 259s Gigapede trio | The hardest part of the run |
+| 274s Spider II | First Spider II; spend homing daggers on it |
+| **Level 4 by 275s** | Reached from the Gigapedes' gems, in time for the Spider II |
+| **A Gigapede dead by 304s** | At least one down before the Squid III trio |
+| 304s Squid III trio | |
+| 350s Leviathan | Not killed on this route; keep its beckoned skulls under control |
+| 412s Gigapede | The last hard wave, with spiders and squids close behind |
+| 442s Ghostpede | It eats homing daggers, so spend them before it arrives |
+| 456s Loop wave | The first end-loop wave and the last real danger |
+| 500s Devil dagger | |
+
+<br clear="right">
+
+The spawn times come from the game's own spawnset file. If you play a custom spawnset, edit the list to match.
 
 ### Building milestones from a replay
 
@@ -64,7 +93,7 @@ Or double-click `build.bat`, which builds a single exe into `publish\` and start
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
 ```
 
-You can start it before or after the game. It starts minimized on the taskbar with the overlay showing "Waiting for Devil Daggers…"; click the taskbar button for settings. Starting it a second time does nothing while one copy is running.
+You can start it before or after the game. It starts minimized on the taskbar with the overlay showing "Waiting for Devil Daggers…"; click the taskbar button for settings. Only one copy runs at a time: starting it again opens the running copy's settings window, and replaces that copy if it has stopped responding.
 
 ## Fullscreen
 

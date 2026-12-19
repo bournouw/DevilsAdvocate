@@ -205,7 +205,9 @@ public sealed class OverlayWindow : Window
 	private void BuildSplits()
 	{
 		StackPanel section = new();
-		string title = string.IsNullOrWhiteSpace(_config.ReferenceName) ? "SPLITS" : "VS " + _config.ReferenceName!.ToUpperInvariant();
+		string title = !string.IsNullOrWhiteSpace(_config.ReferenceName) ? "VS " + _config.ReferenceName!.ToUpperInvariant()
+			: _config.Milestones == null ? "ROAD TO 500"
+			: "SPLITS";
 		section.Children.Add(new TextBlock { Text = title, FontSize = 14, Foreground = Dim, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 4) });
 
 		int visible = Math.Min(Math.Max(1, _config.SplitRows), _tracker.Splits.Count);
