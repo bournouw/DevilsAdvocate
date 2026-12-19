@@ -50,6 +50,8 @@ public sealed class OverlayConfig
 	/// <summary>Show daggers hit / daggers fired for the current run.</summary>
 	public bool ShowAccuracy { get; set; } = true;
 	public bool ShowInReplays { get; set; } = true;
+	/// <summary>The progress graph shows runs against the calendar, day by day, instead of in the order played.</summary>
+	public bool HistoryByDay { get; set; }
 	/// <summary>Force a specific spawnset file instead of auto-detecting mods/survival or dd/survival.</summary>
 	public string? SpawnsetPath { get; set; }
 

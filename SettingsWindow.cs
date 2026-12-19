@@ -64,7 +64,20 @@ public sealed class SettingsWindow : Window
 		Theme.Apply(this);
 		MinWidth = SettingsWidth + 520;
 		MinHeight = 420;
-		_progress = new ProgressView(config.Milestones ?? MilestoneBuilder.Defaults(), runs);
+		_progress = new ProgressView(config.Milestones ?? MilestoneBuilder.Defaults(), runs, config.HistoryByDay);
+		_progress.HistoryViewChanged += byDay =>
+		{
+			// Remembered straight away, without waiting for Apply: it's a view choice, not an overlay setting.
+			_config.HistoryByDay = byDay;
+			try
+			{
+				_config.Save();
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				// Not remembered for next time; the graph has still switched.
+			}
+		};
 		// Starts on the taskbar, out of the way; click the taskbar button to open it.
 		WindowState = WindowState.Minimized;
 		StateChanged += (_, _) => PlaceOnFirstOpen();
@@ -409,7 +422,7 @@ public sealed class SettingsWindow : Window
 	/// <summary>Reads the controls into a new config. False with a message if something isn't usable.</summary>
 	private bool TryRead(out OverlayConfig config, out string error)
 	{
-		config = new OverlayConfig { X = _config.X, SpawnsetPath = _config.SpawnsetPath };
+		config = new OverlayConfig { X = _config.X, SpawnsetPath = _config.SpawnsetPath, HistoryByDay = _config.HistoryByDay };
 		error = "";
 
 		if (!Read(_edgeMargin, "Distance from that edge", -4000, 4000, out double edgeMargin, ref error) ||

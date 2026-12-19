@@ -96,7 +96,10 @@ Every run you finish while Devil's Advocate is open is added to a log on your PC
 
 <img src="docs/window.png" width="900" alt="The app window: settings on the left, progress graphs on the right">
 
-- **Time survived, run by run.** One dot per run, oldest on the left, with a line for your best so far. Each time milestone is a dashed line across the graph, and the next one past your best is picked out.
+- **Time survived, run by run or day by day.** Run by run is one dot per run, oldest on the left. Day by day puts the calendar along the bottom: each day's runs sit in one column, with that day's best picked out and days you didn't play left empty. Both have a line for your best so far, and each time milestone is a dashed line across the graph, with the next one past your best picked out. The switch is above the graph and is remembered.
+
+  <img src="docs/by-day.png" width="700" alt="The first graph on its day-by-day view">
+
 - **Where your runs end, against the spawn schedule.** Time runs left to right, every spawn is a faint line, and every death is a dot at the moment it happened. The stretch after the spawn that came before the most deaths is shaded and named, and the bars underneath rank the spawns by how many runs ended after them. Hover a line to see what spawns there.
 - **Gems through one run.** The picked run in red and your best run in grey, over the gem targets from the milestone list. Above the dashed line is ahead of target. Diamonds mark deadlines for a level or a gem count. Click a dot in either graph above it to look at another run; hover any graph for the numbers.
 - **Milestones in that run.** A table of each milestone's target, what the run did, and the difference.

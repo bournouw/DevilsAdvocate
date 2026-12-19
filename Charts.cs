@@ -112,30 +112,62 @@ internal abstract class Chart : FrameworkElement
 }
 
 /// <summary>
-/// Every logged run as a dot, oldest on the left, by how long it lasted. A grey line carries the best so far,
-/// and each time milestone is a dashed line across the chart, so the gap up to the next one is plain.
+/// How long runs lasted, either run by run or day by day. Run by run, every logged run is a dot, oldest on
+/// the left. Day by day, the bottom axis is the calendar: each day's runs sit in one column, with that day's
+/// best picked out. Either way a grey line carries the best so far, and each time milestone is a dashed
+/// line across the chart, so the gap up to the next one is plain.
 /// </summary>
 internal sealed class HistoryChart : Chart
 {
 	private const double LeftGutter = 46;
 	private const double RightGutter = 178;
 
+	/// <summary>One position along the bottom axis: a single run, or all the runs of one day.</summary>
+	private sealed record Column(string Label, DateTime Day, List<int> Runs, int Best);
+
 	private IReadOnlyList<RunRecord> _runs = [];
 	private IReadOnlyList<Milestone> _milestones = [];
+	private List<Column> _columns = [];
+	private bool _byDay;
+	private int _undated;
 	private int _selected = -1;
 	private int _hover = -1;
 	private Rect _plot;
 	private double _slot;
 
-	/// <summary>Raised with the run's index when a dot is clicked.</summary>
+	/// <summary>Raised with the run's index when a dot is clicked. In the day view that's the day's best run.</summary>
 	public event Action<int>? RunPicked;
 
-	public void Show(IReadOnlyList<RunRecord> runs, IReadOnlyList<Milestone> milestones, int selected)
+	public void Show(IReadOnlyList<RunRecord> runs, IReadOnlyList<Milestone> milestones, int selected, bool byDay)
 	{
 		_runs = runs;
 		_milestones = milestones;
 		_selected = selected;
+		_byDay = byDay;
+		_columns = byDay ? Days() : Enumerable.Range(0, runs.Count).Select(i => new Column((i + 1).ToString(CultureInfo.InvariantCulture), default, [i], i)).ToList();
+		_hover = -1;
 		InvalidateVisual();
+	}
+
+	/// <summary>Every calendar day from the first dated run to the last, including days with no runs, so gaps in play show as gaps.</summary>
+	private List<Column> Days()
+	{
+		List<int> dated = Enumerable.Range(0, _runs.Count).Where(i => _runs[i].FromLeaderboard != true).ToList();
+		_undated = _runs.Count - dated.Count;
+		List<Column> days = [];
+		if (dated.Count == 0)
+			return days;
+
+		DateTime first = dated.Min(i => _runs[i].Started.Date);
+		DateTime last = dated.Max(i => _runs[i].Started.Date);
+		ILookup<DateTime, int> byDate = dated.ToLookup(i => _runs[i].Started.Date);
+		for (DateTime day = first; day <= last; day = day.AddDays(1))
+		{
+			List<int> runs = byDate[day].ToList();
+			days.Add(new Column(day.ToString("d MMM", CultureInfo.InvariantCulture), day, runs, runs.Count > 0 ? runs.MaxBy(i => _runs[i].Time) : -1));
+		}
+
+		return days;
 	}
 
 	protected override void OnRender(DrawingContext dc)
@@ -156,9 +188,6 @@ internal sealed class HistoryChart : Chart
 		double max = Math.Ceiling(top / step) * step;
 		double Y(double seconds) => _plot.Bottom - seconds / max * _plot.Height;
 
-		_slot = Math.Min(_plot.Width / _runs.Count, 26);
-		double X(int index) => _plot.Left + (index + 0.5) * _slot;
-
 		for (double tick = 0; tick <= max + 0.001; tick += step)
 		{
 			double y = Math.Round(Y(tick)) + 0.5;
@@ -169,55 +198,88 @@ internal sealed class HistoryChart : Chart
 
 		DrawMilestones(dc, marks, best, max, Y);
 
+		if (_byDay && _undated > 0)
+		{
+			FormattedText note = Label($"Not on this graph: {_undated} run{(_undated == 1 ? "" : "s")} from the leaderboard, which has no date", Secondary);
+			DrawBacked(dc, note, new Point(_plot.Left + 6, _plot.Top - 12));
+		}
+
+		if (_columns.Count == 0)
+			return;
+
+		_slot = Math.Min(_plot.Width / _columns.Count, _byDay ? 46 : 26);
+		double X(int column) => _plot.Left + (column + 0.5) * _slot;
+		List<int> played = Enumerable.Range(0, _columns.Count).Where(c => _columns[c].Best >= 0).ToList();
+
 		// The best so far, as steps.
 		StreamGeometry record = new();
 		using (StreamGeometryContext g = record.Open())
 		{
-			double soFar = _runs[0].Time;
-			g.BeginFigure(new Point(X(0), Y(soFar)), false, false);
-			for (int i = 1; i < _runs.Count; i++)
+			double soFar = _runs[_columns[played[0]].Best].Time;
+			g.BeginFigure(new Point(X(played[0]), Y(soFar)), false, false);
+			foreach (int column in played.Skip(1))
 			{
-				g.LineTo(new Point(X(i), Y(soFar)), true, true);
-				soFar = Math.Max(soFar, _runs[i].Time);
-				g.LineTo(new Point(X(i), Y(soFar)), true, true);
+				g.LineTo(new Point(X(column), Y(soFar)), true, true);
+				soFar = Math.Max(soFar, _runs[_columns[column].Best].Time);
+				g.LineTo(new Point(X(column), Y(soFar)), true, true);
 			}
 
-			g.LineTo(new Point(Math.Min(_plot.Right, X(_runs.Count - 1) + _slot / 2), Y(soFar)), true, true);
+			g.LineTo(new Point(Math.Min(_plot.Right, X(_columns.Count - 1) + _slot / 2), Y(soFar)), true, true);
 		}
 
 		record.Freeze();
 		dc.DrawGeometry(null, MutedPen, record);
 
+		// Every run of a day in grey, then the day's best on top in the accent colour.
 		double radius = _slot >= 12 ? 4 : _slot >= 8 ? 3 : 2;
-		int bestIndex = 0;
-		for (int i = 0; i < _runs.Count; i++)
+		double small = Math.Max(2, radius - 1.5);
+		int bestColumn = played[0];
+		Point selectedAt = default;
+		bool selectedShown = false;
+		foreach (int column in played)
 		{
-			if (_runs[i].Time > _runs[bestIndex].Time)
-				bestIndex = i;
-			Dot(dc, Accent, new Point(X(i), Y(_runs[i].Time)), radius);
+			Column c = _columns[column];
+			if (_runs[c.Best].Time > _runs[_columns[bestColumn].Best].Time)
+				bestColumn = column;
+
+			foreach (int run in c.Runs)
+			{
+				Point at = new(X(column), Y(_runs[run].Time));
+				if (run != c.Best)
+					Dot(dc, Muted, at, small);
+				if (run == _selected)
+				{
+					selectedAt = at;
+					selectedShown = true;
+				}
+			}
+
+			Dot(dc, Accent, new Point(X(column), Y(_runs[c.Best].Time)), radius);
 		}
 
-		if (_hover >= 0 && _hover < _runs.Count && _hover != _selected)
-			dc.DrawEllipse(null, HairPen, new Point(X(_hover), Y(_runs[_hover].Time)), radius + 4, radius + 4);
-		if (_selected >= 0 && _selected < _runs.Count)
-			dc.DrawEllipse(null, new Pen(Ink, 2), new Point(X(_selected), Y(_runs[_selected].Time)), radius + 4, radius + 4);
+		if (_hover >= 0 && _hover < _columns.Count && _columns[_hover].Best >= 0 && _columns[_hover].Best != _selected)
+			dc.DrawEllipse(null, HairPen, new Point(X(_hover), Y(_runs[_columns[_hover].Best].Time)), radius + 4, radius + 4);
+		if (selectedShown)
+			dc.DrawEllipse(null, new Pen(Ink, 2), selectedAt, radius + 4, radius + 4);
 
-		// One direct label: the best run.
-		FormattedText bestText = Label("Best " + Seconds(_runs[bestIndex].Time), Ink, bold: true);
-		double bestX = Math.Clamp(X(bestIndex) - bestText.Width / 2, _plot.Left + 2, _plot.Right - bestText.Width - 2);
-		DrawBacked(dc, bestText, new Point(bestX, Math.Max(0, Y(_runs[bestIndex].Time) - radius - 8 - bestText.Height)));
+		// One direct label: the best run on the graph.
+		double bestTime = _runs[_columns[bestColumn].Best].Time;
+		FormattedText bestText = Label("Best " + Seconds(bestTime), Ink, bold: true);
+		double bestX = Math.Clamp(X(bestColumn) - bestText.Width / 2, _plot.Left + 2, _plot.Right - bestText.Width - 2);
+		DrawBacked(dc, bestText, new Point(bestX, Math.Max(0, Y(bestTime) - radius - 8 - bestText.Height)));
 
-		// Run numbers along the bottom.
-		double every = Math.Max(1, NiceStep(_runs.Count, 8));
+		// Run numbers, or dates, along the bottom: the first, the last where there's room, and round steps between.
+		double every = Math.Max(1, NiceStep(_columns.Count, 8));
 		double lastRight = double.MinValue;
-		for (int i = 0; i < _runs.Count; i++)
+		for (int column = 0; column < _columns.Count; column++)
 		{
-			if (i != 0 && (i + 1) % every != 0)
+			bool wanted = column == 0 || (_byDay ? column % every == 0 || column == _columns.Count - 1 : (column + 1) % every == 0);
+			if (!wanted)
 				continue;
 
-			FormattedText text = Label((i + 1).ToString(CultureInfo.InvariantCulture), Secondary);
-			double x = X(i) - text.Width / 2;
-			if (x < lastRight + 6)
+			FormattedText text = Label(_columns[column].Label, Secondary);
+			double x = X(column) - text.Width / 2;
+			if (x < lastRight + 8)
 				continue;
 			dc.DrawText(text, new Point(x, _plot.Bottom + 6));
 			lastRight = x + text.Width;
@@ -252,35 +314,47 @@ internal sealed class HistoryChart : Chart
 		}
 	}
 
-	private int IndexAt(Point p)
+	private int ColumnAt(Point p)
 	{
-		if (_runs.Count == 0 || _slot <= 0 || p.X < _plot.Left || p.Y < _plot.Top - 12 || p.Y > _plot.Bottom + 4)
+		if (_columns.Count == 0 || _slot <= 0 || p.X < _plot.Left || p.Y < _plot.Top - 12 || p.Y > _plot.Bottom + 4)
 			return -1;
 
 		int index = (int)((p.X - _plot.Left) / _slot);
-		return index < _runs.Count ? index : -1;
+		return index < _columns.Count ? index : -1;
 	}
 
 	protected override void OnMouseMove(MouseEventArgs e)
 	{
 		Point p = e.GetPosition(this);
-		int index = IndexAt(p);
+		int index = ColumnAt(p);
 		if (index != _hover)
 		{
 			_hover = index;
 			InvalidateVisual();
 		}
 
-		Cursor = index >= 0 ? Cursors.Hand : null;
-		if (index < 0)
+		Cursor = index >= 0 && _columns[index].Best >= 0 ? Cursors.Hand : null;
+		ShowTip(p, index >= 0 ? Describe(_columns[index]) : null);
+	}
+
+	private string Describe(Column column)
+	{
+		if (!_byDay)
 		{
-			ShowTip(p, null);
-			return;
+			RunRecord run = _runs[column.Best];
+			string accuracy = run.DaggersFired > 0 ? $", {100.0 * run.DaggersHit / run.DaggersFired:0.0}% accuracy" : "";
+			return $"Run {column.Best + 1}, {run.When}\n{Seconds(run.Time)}, {run.Gems} gems{accuracy}";
 		}
 
-		RunRecord run = _runs[index];
-		string accuracy = run.DaggersFired > 0 ? $", {100.0 * run.DaggersHit / run.DaggersFired:0.0}% accuracy" : "";
-		ShowTip(p, $"Run {index + 1}, {run.When}\n{Seconds(run.Time)}, {run.Gems} gems{accuracy}");
+		string day = column.Day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+		if (column.Best < 0)
+			return $"{day}\nNo runs";
+
+		double[] times = column.Runs.Select(i => _runs[i].Time).OrderBy(t => t).ToArray();
+		double median = times.Length % 2 == 1 ? times[times.Length / 2] : (times[times.Length / 2 - 1] + times[times.Length / 2]) / 2;
+		return times.Length == 1
+			? $"{day}\n1 run: {Seconds(times[0])}"
+			: $"{day}\n{times.Length} runs\nBest {Seconds(times[^1])}, median {Seconds(median)}";
 	}
 
 	protected override void OnMouseLeave(MouseEventArgs e)
@@ -294,9 +368,9 @@ internal sealed class HistoryChart : Chart
 
 	protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
 	{
-		int index = IndexAt(e.GetPosition(this));
-		if (index >= 0)
-			RunPicked?.Invoke(index);
+		int index = ColumnAt(e.GetPosition(this));
+		if (index >= 0 && _columns[index].Best >= 0)
+			RunPicked?.Invoke(_columns[index].Best);
 	}
 }
 

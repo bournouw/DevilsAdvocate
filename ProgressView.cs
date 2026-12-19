@@ -25,6 +25,10 @@ public sealed class ProgressView : ContentControl
 
 	private readonly UniformGrid _tiles = new() { Rows = 1, Margin = new Thickness(0, 0, 0, 10) };
 	private readonly HistoryChart _history = new() { Height = 250, Margin = new Thickness(6) };
+	private readonly GroupBox _historyGroup = new() { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(2) };
+	private readonly Button _byRun = new() { Content = "Run by run", Padding = new Thickness(12, 3, 12, 3) };
+	private readonly Button _byDay = new() { Content = "Day by day", Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(-1, 0, 0, 0) };
+	private bool _historyByDay;
 	private readonly DeathChart _deaths = new() { Height = 170, Margin = new Thickness(6, 6, 6, 0) };
 	private readonly Grid _deadliest = new() { Margin = new Thickness(8, 4, 8, 8) };
 	private readonly RunChart _runChart = new() { Height = 290, Margin = new Thickness(6) };
@@ -46,8 +50,10 @@ public sealed class ProgressView : ContentControl
 
 	/// <param name="milestones">The milestone list to draw over the graphs.</param>
 	/// <param name="runs">Runs to show. Null reads the log and keeps up with it as runs are added.</param>
-	public ProgressView(IReadOnlyList<Milestone> milestones, IReadOnlyList<RunRecord>? runs = null)
+	/// <param name="historyByDay">Whether the first graph starts on its day-by-day view.</param>
+	public ProgressView(IReadOnlyList<Milestone> milestones, IReadOnlyList<RunRecord>? runs = null, bool historyByDay = false)
 	{
+		_historyByDay = historyByDay;
 		_milestones = milestones;
 		_live = runs == null;
 		_runs = runs?.ToList() ?? RunLog.Load();
@@ -59,7 +65,18 @@ public sealed class ProgressView : ContentControl
 		_deaths.RunPicked += Pick;
 
 		_charts.Children.Add(_tiles);
-		_charts.Children.Add(Group("Time survived, run by run (seconds)", _history));
+		// The first graph has two views of the same runs: in the order they were played, or against the calendar.
+		_byRun.Click += (_, _) => SetHistoryView(byDay: false);
+		_byDay.Click += (_, _) => SetHistoryView(byDay: true);
+		StackPanel views = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 8, 8, 0) };
+		views.Children.Add(new TextBlock { Text = "Show progress", Foreground = Theme.Brush("Dim"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+		views.Children.Add(_byRun);
+		views.Children.Add(_byDay);
+		StackPanel history = new();
+		history.Children.Add(views);
+		history.Children.Add(_history);
+		_historyGroup.Content = history;
+		_charts.Children.Add(_historyGroup);
 		StackPanel deaths = new();
 		deaths.Children.Add(_deaths);
 		deaths.Children.Add(_deadliest);
@@ -172,6 +189,31 @@ public sealed class ProgressView : ContentControl
 		}
 	}
 
+	/// <summary>Raised when the user switches the first graph between its two views, with true for day by day.</summary>
+	public event Action<bool>? HistoryViewChanged;
+
+	private void SetHistoryView(bool byDay)
+	{
+		if (_historyByDay == byDay)
+			return;
+
+		_historyByDay = byDay;
+		Refresh();
+		HistoryViewChanged?.Invoke(byDay);
+	}
+
+	/// <summary>Marks which of the two view buttons is the one in use.</summary>
+	private void ShowHistoryView()
+	{
+		_historyGroup.Header = _historyByDay ? "Time survived, day by day (seconds)" : "Time survived, run by run (seconds)";
+		foreach ((Button button, bool on) in new[] { (_byRun, !_historyByDay), (_byDay, _historyByDay) })
+		{
+			button.Background = Theme.Brush(on ? "Selected" : "Surface");
+			button.BorderBrush = Theme.Brush(on ? "EdgeBright" : "Edge");
+			button.Foreground = Theme.Brush(on ? "Bone" : "Dim");
+		}
+	}
+
 	private void Pick(int index)
 	{
 		_selected = index;
@@ -227,13 +269,14 @@ public sealed class ProgressView : ContentControl
 		RunRecord best = _runs.MaxBy(r => r.Time)!;
 
 		FillTiles(best);
-		_history.Show(_runs, _milestones, _selected);
+		ShowHistoryView();
+		_history.Show(_runs, _milestones, _selected, _historyByDay);
 		_deaths.Show(_runs, SpawnSchedule.Current, _selected);
 		FillDeadliest();
 		_runChart.Show(run, best, _milestones);
 		_runCaption.Text = $"Run {_selected + 1} of {_runs.Count}, {run.When}"
 			+ (ReferenceEquals(run, best) ? ", your best." : ".")
-			+ " Click a dot in either graph above to look at another run.";
+			+ " Click a dot in either graph above to look at another run; in the day-by-day view a click picks that day's best.";
 		FillTable(run);
 	}
 
