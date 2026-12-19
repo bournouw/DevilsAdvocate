@@ -16,6 +16,10 @@ namespace DevilsAdvocate;
 
 public sealed record SpawnGroup(float Time, int Wave, IReadOnlyList<(Enemy Enemy, int Count)> Enemies);
 
+/// <summary>
+/// The in-game panel: a speedrun-timer style column with milestone splits, the run timer,
+/// upcoming spawns and accuracy. Click-through and never takes focus.
+/// </summary>
 public sealed class OverlayWindow : Window
 {
 	private const int HotkeyToggle = 1;
@@ -24,15 +28,14 @@ public sealed class OverlayWindow : Window
 
 	/// <summary>Transparent room around the panel so the cue glow isn't clipped by the window edge.</summary>
 	private const double GlowMargin = 22;
-	/// <summary>How long the panel stays lit after a spawn, in game seconds.</summary>
+	/// <summary>How long the spawn section stays lit after a spawn, in game seconds.</summary>
 	private const float FlashSeconds = 0.6f;
-	/// <summary>Default distance from the middle of the game to the panel, as a share of the game's height.</summary>
-	private const double DefaultGapShare = 0.18;
 
 	// The game's look: black, blood red and bone.
 	private static readonly Color BoneColor = Color.FromRgb(0xE0, 0xD6, 0xC2);
 	private static readonly Color DimColor = Color.FromRgb(0x94, 0x89, 0x78);
 	private static readonly Color HotColor = Color.FromRgb(0xFF, 0x34, 0x20);
+	private static readonly Color AheadColor = Color.FromRgb(0x6F, 0xD3, 0x6A);
 	private static readonly Color EdgeColor = Color.FromRgb(0x62, 0x0C, 0x0C);
 	private static readonly Color TrackColor = Color.FromRgb(0x2E, 0x0A, 0x0A);
 	private static readonly Color PanelColor = Color.FromRgb(0x07, 0x04, 0x04);
@@ -41,29 +44,36 @@ public sealed class OverlayWindow : Window
 	private static readonly Brush Bone = Frozen(BoneColor);
 	private static readonly Brush Dim = Frozen(DimColor);
 	private static readonly Brush Hot = Frozen(HotColor);
+	private static readonly Brush Ahead = Frozen(AheadColor);
+	private static readonly Brush Edge = Frozen(EdgeColor);
+	private static readonly Brush CurrentRow = Frozen(Color.FromArgb(0x70, EdgeColor.R, EdgeColor.G, EdgeColor.B));
 	private static readonly Dictionary<Enemy, Brush> EnemyBrushes = [];
 
 	private readonly OverlayConfig _config;
 	private readonly DispatcherTimer _timer;
+	private readonly SplitTracker _tracker;
 
 	private readonly Border _root;
 	private readonly TextBlock _status;
 	private readonly StackPanel _runPanel;
-	private readonly TextBlock _nextLabel;
-	private readonly TextBlock _nextNames;
-	private readonly TextBlock _nextCountdown;
-	private readonly TextBlock _accuracyValue;
-	private readonly TextBlock _accuracyDetail;
-	private readonly List<(TextBlock Time, TextBlock Names)> _rows = [];
+
+	private readonly List<(Border Row, TextBlock Name, TextBlock Delta, TextBlock Value)> _splitRows = [];
+	private readonly TextBlock? _timerText;
+	private readonly TextBlock _nextLabel = new();
+	private readonly TextBlock _nextNames = new();
+	private readonly TextBlock _nextCountdown = new();
+	private readonly TextBlock _accuracyValue = new();
+	private readonly TextBlock _accuracyDetail = new();
+	private readonly List<(TextBlock Time, TextBlock Names)> _spawnRows = [];
 
 	// Mutated every frame by the spawn cue.
 	private readonly SolidColorBrush _panelBrush;
+	private readonly SolidColorBrush _spawnBrush = new(Colors.Transparent);
 	private readonly SolidColorBrush _edgeBrush;
 	private readonly SolidColorBrush _barBrush;
 	private readonly DropShadowEffect _glow;
 	private readonly ScaleTransform _barScale = new(1, 1);
 	private readonly ScaleTransform _countdownScale = new(1, 1);
-	private readonly byte _panelAlpha;
 
 	private IntPtr _hwnd;
 	private Matrix _fromDevice = Matrix.Identity;
@@ -84,21 +94,23 @@ public sealed class OverlayWindow : Window
 	private List<SpawnGroup> _groups = [];
 	private float[] _groupTimes = [];
 	private float _timerStart;
-	private int _shownIndex = -1;
+	private int _shownSpawnIndex = -1;
 	private int _shownFired = -1;
 	private int _shownHit = -1;
+	private int _shownSplitVersion = -1;
+	private int _shownSplitStart = -1;
 
 	public OverlayWindow(OverlayConfig config)
 	{
 		_config = config;
-		_panelAlpha = (byte)Math.Clamp(config.Opacity * 255, 0, 255);
+		_tracker = new SplitTracker(config.ShowSplits ? config.Milestones ?? MilestoneBuilder.Defaults() : []);
 
-		Title = "Devil's Advocate";
+		Title = "Devil's Advocate overlay";
 		WindowStyle = WindowStyle.None;
 		AllowsTransparency = true;
 		Background = Brushes.Transparent;
 		Topmost = true;
-		ShowInTaskbar = true;
+		ShowInTaskbar = false;
 		ShowActivated = false;
 		ResizeMode = ResizeMode.NoResize;
 		SizeToContent = SizeToContent.WidthAndHeight;
@@ -111,71 +123,40 @@ public sealed class OverlayWindow : Window
 		Foreground = Bone;
 		TryUseGameFont(null);
 
-		_panelBrush = new SolidColorBrush(Color.FromArgb(_panelAlpha, PanelColor.R, PanelColor.G, PanelColor.B));
+		byte alpha = (byte)Math.Clamp(config.Opacity * 255, 0, 255);
+		_panelBrush = new SolidColorBrush(Color.FromArgb(alpha, PanelColor.R, PanelColor.G, PanelColor.B));
 		_edgeBrush = new SolidColorBrush(EdgeColor);
 		_barBrush = new SolidColorBrush(BoneColor);
 		_glow = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 0, Opacity = 0.85, Color = Colors.Black };
 
 		_status = new TextBlock { FontSize = 16, Foreground = Dim };
+		_runPanel = new StackPanel { Width = Math.Clamp(config.Width, 200, 800) };
 
-		_nextLabel = new TextBlock { FontSize = 14, Foreground = Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-		_nextNames = new TextBlock { FontSize = 28, VerticalAlignment = VerticalAlignment.Center };
-		_nextCountdown = new TextBlock
+		if (_tracker.Splits.Count > 0)
+			BuildSplits();
+
+		if (config.ShowTimer)
 		{
-			FontSize = 28,
-			VerticalAlignment = VerticalAlignment.Center,
-			Margin = new Thickness(22, 0, 0, 0),
-			MinWidth = 86,
-			TextAlignment = TextAlignment.Right,
-			RenderTransform = _countdownScale,
-			RenderTransformOrigin = new Point(1, 0.5),
-		};
-
-		Grid nextLine = new();
-		nextLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		nextLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-		nextLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		Grid.SetColumn(_nextNames, 1);
-		Grid.SetColumn(_nextCountdown, 2);
-		nextLine.Children.Add(_nextLabel);
-		nextLine.Children.Add(_nextNames);
-		nextLine.Children.Add(_nextCountdown);
-
-		// Drains from full to empty over the gap between the previous spawn and the next one.
-		Border barFill = new() { Background = _barBrush, RenderTransform = _barScale, RenderTransformOrigin = new Point(0, 0.5) };
-		Border barTrack = new() { Height = 5, Background = Frozen(TrackColor), Margin = new Thickness(0, 6, 0, 5), Child = barFill };
-
-		_runPanel = new StackPanel();
-		_runPanel.Children.Add(nextLine);
-		_runPanel.Children.Add(barTrack);
-
-		for (int i = 1; i < Math.Max(1, config.Lookahead); i++)
-		{
-			TextBlock time = new() { FontSize = 16, Foreground = Dim, MinWidth = 72, Margin = new Thickness(0, 0, 10, 0) };
-			TextBlock names = new() { FontSize = 16 };
-			StackPanel row = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
-			row.Children.Add(time);
-			row.Children.Add(names);
-			_runPanel.Children.Add(row);
-			_rows.Add((time, names));
+			_timerText = new TextBlock { FontSize = 36, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 2, 0, 0) };
+			AddSection(_timerText);
 		}
 
-		_accuracyValue = new TextBlock { FontSize = 18, VerticalAlignment = VerticalAlignment.Center };
-		_accuracyDetail = new TextBlock { FontSize = 14, Foreground = Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+		if (config.ShowSpawns)
+			BuildSpawns();
+
 		if (config.ShowAccuracy)
 		{
 			StackPanel accuracyRow = new() { Orientation = Orientation.Horizontal };
-			accuracyRow.Children.Add(new TextBlock { Text = "ACCURACY", FontSize = 14, Foreground = Dim, VerticalAlignment = VerticalAlignment.Center, MinWidth = 72, Margin = new Thickness(0, 0, 10, 0) });
+			accuracyRow.Children.Add(new TextBlock { Text = "ACCURACY", FontSize = 14, Foreground = Dim, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) });
+			_accuracyValue.FontSize = 18;
+			_accuracyValue.VerticalAlignment = VerticalAlignment.Center;
+			_accuracyDetail.FontSize = 14;
+			_accuracyDetail.Foreground = Dim;
+			_accuracyDetail.VerticalAlignment = VerticalAlignment.Center;
+			_accuracyDetail.Margin = new Thickness(12, 0, 0, 0);
 			accuracyRow.Children.Add(_accuracyValue);
 			accuracyRow.Children.Add(_accuracyDetail);
-			_runPanel.Children.Add(new Border
-			{
-				BorderBrush = Frozen(EdgeColor),
-				BorderThickness = new Thickness(0, 1, 0, 0),
-				Margin = new Thickness(0, 8, 0, 0),
-				Padding = new Thickness(0, 6, 0, 0),
-				Child = accuracyRow,
-			});
+			AddSection(accuracyRow);
 		}
 
 		StackPanel content = new();
@@ -187,7 +168,7 @@ public sealed class OverlayWindow : Window
 			Background = _panelBrush,
 			BorderBrush = _edgeBrush,
 			BorderThickness = new Thickness(2),
-			Padding = new Thickness(14, 8, 14, 10),
+			Padding = new Thickness(12, 8, 12, 10),
 			Margin = new Thickness(GlowMargin),
 			Child = content,
 			Effect = _glow,
@@ -213,6 +194,92 @@ public sealed class OverlayWindow : Window
 		return brush;
 	}
 
+	/// <summary>Adds a block to the panel with a rule above it, unless it's the first one.</summary>
+	private void AddSection(UIElement element)
+	{
+		if (_runPanel.Children.Count > 0)
+			_runPanel.Children.Add(new Border { Height = 1, Background = Edge, Margin = new Thickness(0, 7, 0, 7) });
+		_runPanel.Children.Add(element);
+	}
+
+	private void BuildSplits()
+	{
+		StackPanel section = new();
+		string title = string.IsNullOrWhiteSpace(_config.ReferenceName) ? "SPLITS" : "VS " + _config.ReferenceName!.ToUpperInvariant();
+		section.Children.Add(new TextBlock { Text = title, FontSize = 14, Foreground = Dim, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 4) });
+
+		int visible = Math.Min(Math.Max(1, _config.SplitRows), _tracker.Splits.Count);
+		for (int i = 0; i < visible; i++)
+		{
+			TextBlock name = new() { FontSize = 16, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+			TextBlock delta = new() { FontSize = 15, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+			TextBlock value = new() { FontSize = 16, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, MinWidth = 78, Margin = new Thickness(8, 0, 0, 0) };
+
+			Grid grid = new();
+			grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			Grid.SetColumn(delta, 1);
+			Grid.SetColumn(value, 2);
+			grid.Children.Add(name);
+			grid.Children.Add(delta);
+			grid.Children.Add(value);
+
+			Border row = new() { Padding = new Thickness(5, 2, 5, 2), Margin = new Thickness(-5, 0, -5, 0), Child = grid };
+			section.Children.Add(row);
+			_splitRows.Add((row, name, delta, value));
+		}
+
+		AddSection(section);
+	}
+
+	private void BuildSpawns()
+	{
+		_nextLabel.FontSize = 14;
+		_nextLabel.Foreground = Dim;
+		_nextLabel.VerticalAlignment = VerticalAlignment.Center;
+		_nextCountdown.FontSize = 26;
+		_nextCountdown.HorizontalAlignment = HorizontalAlignment.Right;
+		_nextCountdown.VerticalAlignment = VerticalAlignment.Center;
+		_nextCountdown.RenderTransform = _countdownScale;
+		_nextCountdown.RenderTransformOrigin = new Point(1, 0.5);
+		_nextNames.FontSize = 21;
+		_nextNames.TextWrapping = TextWrapping.Wrap;
+
+		Grid top = new();
+		top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		Grid.SetColumn(_nextCountdown, 1);
+		top.Children.Add(_nextLabel);
+		top.Children.Add(_nextCountdown);
+
+		// Drains from full to empty over the gap between the previous spawn and the next one.
+		Border barFill = new() { Background = _barBrush, RenderTransform = _barScale, RenderTransformOrigin = new Point(0, 0.5) };
+		Border barTrack = new() { Height = 5, Background = Frozen(TrackColor), Margin = new Thickness(0, 6, 0, 5), Child = barFill };
+
+		StackPanel section = new();
+		section.Children.Add(top);
+		section.Children.Add(_nextNames);
+		section.Children.Add(barTrack);
+
+		for (int i = 1; i < Math.Max(1, _config.Lookahead); i++)
+		{
+			TextBlock time = new() { FontSize = 15, Foreground = Dim, MinWidth = 62, Margin = new Thickness(0, 0, 8, 0) };
+			TextBlock names = new() { FontSize = 15, TextTrimming = TextTrimming.CharacterEllipsis };
+			Grid row = new() { Margin = new Thickness(0, 2, 0, 0) };
+			row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			Grid.SetColumn(names, 1);
+			row.Children.Add(time);
+			row.Children.Add(names);
+			section.Children.Add(row);
+			_spawnRows.Add((time, names));
+		}
+
+		// The cue lights this box, so it reaches the panel's edges.
+		AddSection(new Border { Background = _spawnBrush, Padding = new Thickness(8, 5, 8, 6), Margin = new Thickness(-8, -5, -8, -6), Child = section });
+	}
+
 	private void OnSourceInitialized(object? sender, EventArgs e)
 	{
 		_hwnd = new WindowInteropHelper(this).Handle;
@@ -220,11 +287,9 @@ public sealed class OverlayWindow : Window
 		if (source?.CompositionTarget != null)
 			_fromDevice = source.CompositionTarget.TransformFromDevice;
 
-		// Click-through and no focus stealing. WS_EX_APPWINDOW keeps the taskbar button,
-		// which a no-activate window would otherwise lose.
+		// Click-through, no focus stealing, and out of Alt+Tab: the settings window is the app's taskbar presence.
 		long ex = Native.GetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE).ToInt64();
-		ex &= ~Native.WS_EX_TOOLWINDOW;
-		ex |= Native.WS_EX_TRANSPARENT | Native.WS_EX_LAYERED | Native.WS_EX_APPWINDOW | Native.WS_EX_NOACTIVATE;
+		ex |= Native.WS_EX_TRANSPARENT | Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
 		Native.SetWindowLongPtr(_hwnd, Native.GWL_EXSTYLE, new IntPtr(ex));
 
 		source?.AddHook(WndProc);
@@ -242,7 +307,7 @@ public sealed class OverlayWindow : Window
 			if (id == HotkeyToggle)
 				_userHidden = !_userHidden;
 			else if (id == HotkeyQuit)
-				Close();
+				Application.Current?.Shutdown();
 			else if (id == HotkeyBorderless)
 				ShowNotice(GameWindow.ToggleBorderless(_gameHwnd));
 			handled = true;
@@ -314,28 +379,29 @@ public sealed class OverlayWindow : Window
 			return;
 		}
 
-		if (stats.GameStatus == GameMemory.StatusLobby)
-		{
-			SetStatus("READY", Bone);
-			return;
-		}
-
-		bool inRun = stats.GameStatus == GameMemory.StatusPlaying && stats.IsPlayerAlive;
-		bool inReplay = _config.ShowInReplays && stats.GameStatus is >= 5 and <= 8;
-		if (!inRun && !inReplay)
+		bool lobby = stats.GameStatus == GameMemory.StatusLobby;
+		bool playing = stats.GameStatus == GameMemory.StatusPlaying && stats.IsPlayerAlive;
+		bool dead = stats.GameStatus == GameMemory.StatusDead || (stats.GameStatus == GameMemory.StatusPlaying && !stats.IsPlayerAlive);
+		bool replay = _config.ShowInReplays && stats.GameStatus is >= 5 and <= 8;
+		if (!lobby && !playing && !dead && !replay)
 		{
 			ShowRoot(false);
 			return;
 		}
 
 		EnsureSpawnset(stats.SurvivalHash);
-		if (_groups.Count == 0)
-		{
-			SetStatus(_loadedPath == null ? "Spawnset file not found (set SpawnsetPath in overlay.json)" : "Spawnset has no spawns");
-			return;
-		}
+		if (lobby)
+			_tracker.Reset();
+		else
+			_tracker.Update(stats);
 
-		UpdateRun(stats);
+		ShowRun();
+		UpdateSplits();
+		if (_timerText != null)
+			_timerText.Text = lobby ? "READY" : stats.Timer.ToString("0.0000", CultureInfo.InvariantCulture);
+		UpdateAccuracy(stats.DaggersFired, stats.DaggersHit);
+		if (_config.ShowSpawns)
+			UpdateSpawns(stats.Timer, cue: _config.SpawnCue && !lobby && !dead);
 	}
 
 	private void Detach()
@@ -434,7 +500,7 @@ public sealed class OverlayWindow : Window
 		_groups = [];
 		_groupTimes = [];
 		_timerStart = 0;
-		_shownIndex = -1;
+		_shownSpawnIndex = -1;
 
 		if (_loadedPath == null)
 			return;
@@ -446,9 +512,10 @@ public sealed class OverlayWindow : Window
 			_groupTimes = _groups.Select(g => g.Time).ToArray();
 			_timerStart = spawnset.SpawnVersion >= 6 ? spawnset.TimerStart : 0f;
 		}
-		catch (Exception ex)
+		catch
 		{
-			SetStatus($"Couldn't read spawnset: {ex.Message}");
+			// Unreadable spawnset: the spawn section says so and the rest of the panel carries on.
+			_loadedPath = null;
 		}
 	}
 
@@ -507,16 +574,84 @@ public sealed class OverlayWindow : Window
 		return groups;
 	}
 
-	private void UpdateRun(GameStats stats)
+	/// <summary>
+	/// Fills the visible milestone rows. The list scrolls so the milestone being worked on stays
+	/// near the middle, with finished ones above it and upcoming ones below.
+	/// </summary>
+	private void UpdateSplits()
 	{
-		float timer = stats.Timer;
-		ShowRun();
-		UpdateAccuracy(stats.DaggersFired, stats.DaggersHit);
+		if (_splitRows.Count == 0)
+			return;
+
+		IReadOnlyList<SplitState> splits = _tracker.Splits;
+		int current = _tracker.Current;
+		int start = Math.Clamp(current - _splitRows.Count / 2, 0, Math.Max(0, splits.Count - _splitRows.Count));
+		if (_tracker.Version == _shownSplitVersion && start == _shownSplitStart)
+			return;
+
+		_shownSplitVersion = _tracker.Version;
+		_shownSplitStart = start;
+
+		for (int r = 0; r < _splitRows.Count; r++)
+		{
+			(Border row, TextBlock name, TextBlock delta, TextBlock value) = _splitRows[r];
+			int index = start + r;
+			SplitState split = splits[index];
+			Milestone m = split.Milestone;
+			bool isCurrent = index == current;
+
+			name.Text = m.DisplayName;
+			name.Foreground = split.Achieved || isCurrent ? Bone : Dim;
+			row.Background = isCurrent ? CurrentRow : Brushes.Transparent;
+
+			if (split.Achieved)
+			{
+				value.Text = Measure(m, split.Measured);
+				value.Foreground = Bone;
+				if (m.Reference is double reference)
+				{
+					double difference = split.Measured - reference;
+					bool good = m.HigherIsBetter ? difference >= 0 : difference <= 0;
+					delta.Text = (difference < 0 ? "-" : "+") + Math.Abs(difference).ToString(m.HigherIsBetter ? "0" : "0.0", CultureInfo.InvariantCulture);
+					delta.Foreground = good ? Ahead : Hot;
+				}
+				else
+				{
+					delta.Text = "";
+				}
+			}
+			else
+			{
+				// Not reached yet: show what the reference run did, dimmed.
+				delta.Text = "";
+				value.Text = m.Reference is double reference ? Measure(m, reference) : "";
+				value.Foreground = Dim;
+			}
+		}
+	}
+
+	/// <summary>A milestone's result as text: gems for time marks, seconds for everything else.</summary>
+	private static string Measure(Milestone milestone, double value) => milestone.HigherIsBetter
+		? value.ToString("0", CultureInfo.InvariantCulture) + " gems"
+		: value.ToString("0.0", CultureInfo.InvariantCulture) + "s";
+
+	private void UpdateSpawns(float timer, bool cue)
+	{
+		if (_groups.Count == 0)
+		{
+			_nextLabel.Text = "NEXT";
+			_nextCountdown.Text = "";
+			_nextNames.Inlines.Clear();
+			_nextNames.Inlines.Add(new Run(_loadedPath == null ? "Spawnset not found" : "No spawns") { Foreground = Dim });
+			_barScale.ScaleX = 0;
+			ApplyCue(0, 0);
+			return;
+		}
 
 		int next = FirstAfter(timer);
-		if (next != _shownIndex)
+		if (next != _shownSpawnIndex)
 		{
-			_shownIndex = next;
+			_shownSpawnIndex = next;
 			if (next < _groups.Count)
 			{
 				_nextLabel.Text = _groups[next].Wave > 0 ? $"LOOP {_groups[next].Wave}" : "NEXT";
@@ -526,31 +661,31 @@ public sealed class OverlayWindow : Window
 			{
 				_nextLabel.Text = "NEXT";
 				_nextNames.Inlines.Clear();
-				_nextNames.Inlines.Add(new Run("—") { Foreground = Dim });
+				_nextNames.Inlines.Add(new Run("No more spawns") { Foreground = Dim });
 				_nextCountdown.Text = "";
 			}
 
-			for (int r = 0; r < _rows.Count; r++)
+			for (int r = 0; r < _spawnRows.Count; r++)
 			{
 				int gi = next + 1 + r;
 				if (gi < _groups.Count)
-					FillNames(_rows[r].Names, _groups[gi]);
+					FillNames(_spawnRows[r].Names, _groups[gi]);
 				else
-					_rows[r].Names.Inlines.Clear();
+					_spawnRows[r].Names.Inlines.Clear();
 			}
 		}
 
-		for (int r = 0; r < _rows.Count; r++)
+		for (int r = 0; r < _spawnRows.Count; r++)
 		{
 			int gi = next + 1 + r;
-			_rows[r].Time.Text = gi < _groups.Count
+			_spawnRows[r].Time.Text = gi < _groups.Count
 				? "+" + (_groups[gi].Time - timer).ToString("0.0", CultureInfo.InvariantCulture) + "s"
 				: "";
 		}
 
 		// Time since the spawn that just happened drives the flash, including after the very last spawn.
 		float sinceSpawn = next > 0 ? timer - _groupTimes[next - 1] : float.MaxValue;
-		double flash = _config.SpawnCue && sinceSpawn >= 0 && sinceSpawn < FlashSeconds ? 1 - sinceSpawn / FlashSeconds : 0;
+		double flash = cue && sinceSpawn >= 0 && sinceSpawn < FlashSeconds ? 1 - sinceSpawn / FlashSeconds : 0;
 
 		if (next >= _groups.Count)
 		{
@@ -572,7 +707,7 @@ public sealed class OverlayWindow : Window
 		// A beat on every whole second of the warning window, twice a second in the final second.
 		// It's driven by the game timer, so it stays in step in replays and never drifts.
 		double pulse = 0;
-		if (_config.SpawnCue && warn)
+		if (cue && warn)
 		{
 			double beat = remaining <= 1 ? remaining * 2 : remaining;
 			double phase = beat - Math.Floor(beat);
@@ -582,14 +717,13 @@ public sealed class OverlayWindow : Window
 		ApplyCue(pulse, flash);
 	}
 
-	/// <summary>Lights the panel. Both inputs run 0..1: pulse is the countdown beat, flash is a spawn that just happened.</summary>
+	/// <summary>Lights the spawn section and the panel's edge. Both inputs run 0..1: pulse is the countdown beat, flash is a spawn that just happened.</summary>
 	private void ApplyCue(double pulse, double flash)
 	{
 		double edge = Math.Max(pulse, flash);
-		double fill = Math.Max(pulse * 0.5, flash) * 0.85;
+		double fill = Math.Max(pulse * 0.5, flash) * 0.9;
 
-		Color lit = Color.FromArgb((byte)Math.Max(_panelAlpha, (byte)235), FlashColor.R, FlashColor.G, FlashColor.B);
-		_panelBrush.Color = Lerp(Color.FromArgb(_panelAlpha, PanelColor.R, PanelColor.G, PanelColor.B), lit, fill);
+		_spawnBrush.Color = Color.FromArgb((byte)(235 * Math.Clamp(fill, 0, 1)), FlashColor.R, FlashColor.G, FlashColor.B);
 		_edgeBrush.Color = Lerp(EdgeColor, HotColor, edge);
 		_glow.Color = Lerp(Colors.Black, HotColor, edge);
 		_glow.BlurRadius = 8 + 12 * edge;
@@ -617,7 +751,7 @@ public sealed class OverlayWindow : Window
 		_shownFired = fired;
 		_shownHit = hit;
 		bool valid = fired > 0 && hit >= 0 && hit <= fired;
-		_accuracyValue.Text = valid ? (100.0 * hit / fired).ToString("0.0", CultureInfo.InvariantCulture) + "%" : "—";
+		_accuracyValue.Text = valid ? (100.0 * hit / fired).ToString("0.0", CultureInfo.InvariantCulture) + "%" : "-";
 		_accuracyDetail.Text = valid ? $"{hit} / {fired}" : "";
 	}
 
@@ -691,8 +825,8 @@ public sealed class OverlayWindow : Window
 	}
 
 	/// <summary>
-	/// Puts the panel beside the game's top-centre timer instead of over it. Positions are relative to the
-	/// game window when it can be found, so this follows the game in windowed mode and across monitors.
+	/// Keeps the panel against one edge of the game window, like a speedrun timer beside the game.
+	/// It follows the game window in windowed mode and across monitors.
 	/// </summary>
 	private void Reposition()
 	{
@@ -709,15 +843,8 @@ public sealed class OverlayWindow : Window
 		else
 		{
 			Rect area = GameArea();
-			double centre = area.Left + area.Width / 2;
-			double gap = _config.Gap ?? area.Height * DefaultGapShare;
-			panelLeft = _config.Side.Trim().ToLowerInvariant() switch
-			{
-				"left" => centre - gap - panelWidth,
-				"center" or "centre" => centre - panelWidth / 2,
-				_ => centre + gap,
-			};
-			panelLeft = Math.Max(area.Left, Math.Min(panelLeft, area.Right - panelWidth));
+			bool left = _config.Side.Trim().Equals("left", StringComparison.OrdinalIgnoreCase);
+			panelLeft = left ? area.Left + _config.EdgeMargin : area.Right - _config.EdgeMargin - panelWidth;
 			panelTop = area.Top + _config.Y;
 		}
 

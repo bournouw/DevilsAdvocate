@@ -12,13 +12,28 @@ namespace DevilsAdvocate;
 /// <summary>Snapshot of the fields we care about from the game's __ddstats__ block.</summary>
 public readonly record struct GameStats(
 	float Timer,
+	int Gems,
+	int Kills,
 	int DaggersFired,
 	int DaggersHit,
 	bool IsPlayerAlive,
 	bool IsReplay,
 	bool IsInGame,
 	int GameStatus,
-	byte[] SurvivalHash);
+	byte[] SurvivalHash,
+	float LevelUpTime2 = 0,
+	float LevelUpTime3 = 0,
+	float LevelUpTime4 = 0)
+{
+	/// <summary>Timer value when hand level 2, 3 or 4 was reached, or 0 if it hasn't been yet.</summary>
+	public float LevelUpTime(int level) => level switch
+	{
+		2 => LevelUpTime2,
+		3 => LevelUpTime3,
+		4 => LevelUpTime4,
+		_ => 0,
+	};
+}
 
 /// <summary>
 /// Read-only access to Devil Daggers' stats block. Nothing is ever written to the game.
@@ -27,6 +42,8 @@ public readonly record struct GameStats(
 public sealed class GameMemory : IDisposable
 {
 	public const int StatusLobby = 2;
+	public const int StatusTitle = 0;
+	public const int StatusMenu = 1;
 	public const int StatusPlaying = 3;
 	public const int StatusDead = 4;
 
@@ -129,13 +146,18 @@ public sealed class GameMemory : IDisposable
 
 		stats = new GameStats(
 			Timer: BitConverter.ToSingle(_buffer, 52),
+			Gems: BitConverter.ToInt32(_buffer, 56),
+			Kills: BitConverter.ToInt32(_buffer, 60),
 			DaggersFired: BitConverter.ToInt32(_buffer, 64),
 			DaggersHit: BitConverter.ToInt32(_buffer, 68),
 			IsPlayerAlive: _buffer[168] != 0,
 			IsReplay: _buffer[169] != 0,
 			IsInGame: _buffer[171] != 0,
 			GameStatus: BitConverter.ToInt32(_buffer, 244),
-			SurvivalHash: _buffer.AsSpan(208, 16).ToArray());
+			SurvivalHash: _buffer.AsSpan(208, 16).ToArray(),
+			LevelUpTime2: BitConverter.ToSingle(_buffer, 224),
+			LevelUpTime3: BitConverter.ToSingle(_buffer, 228),
+			LevelUpTime4: BitConverter.ToSingle(_buffer, 232));
 		return true;
 	}
 

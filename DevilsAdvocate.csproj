@@ -13,8 +13,4 @@
     <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
 
-  <ItemGroup>
-    <None Update="overlay.json" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-
 </Project>

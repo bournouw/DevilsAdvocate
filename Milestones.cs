@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.Json.Serialization;
+
+namespace DevilsAdvocate;
+
+public enum MilestoneKind
+{
+	/// <summary>Reaching hand level 2, 3 or 4. Measured as the time it happened.</summary>
+	Level,
+	/// <summary>Collecting a number of gems. Measured as the time it happened.</summary>
+	Gems,
+	/// <summary>Killing a number of enemies. Measured as the time it happened.</summary>
+	Kills,
+	/// <summary>Surviving to a time. Measured as the gems collected by then.</summary>
+	Time,
+}
+
+/// <summary>One split: something to reach in a run, with an optional value from a reference run to compare against.</summary>
+public sealed class Milestone
+{
+	public MilestoneKind Kind { get; set; }
+	/// <summary>Hand level, gem count, kill count, or seconds, depending on <see cref="Kind"/>.</summary>
+	public double Value { get; set; }
+	/// <summary>Custom label. Null uses a generated one.</summary>
+	public string? Name { get; set; }
+	/// <summary>
+	/// The reference run's result: the time it reached this milestone (Level, Gems, Kills),
+	/// or the gems it had by this time (Time). Null means nothing to compare against.
+	/// </summary>
+	public double? Reference { get; set; }
+
+	[JsonIgnore]
+	public string DisplayName => !string.IsNullOrWhiteSpace(Name) ? Name! : Kind switch
+	{
+		MilestoneKind.Level => $"Level {Value:0}",
+		MilestoneKind.Gems => $"{Value:0} gems",
+		MilestoneKind.Kills => $"{Value:0} kills",
+		_ => MilestoneBuilder.TimeName(Value),
+	};
+
+	/// <summary>True when a bigger measured value is the better one (gems by a time), false when smaller is better (time to reach something).</summary>
+	[JsonIgnore]
+	public bool HigherIsBetter => Kind == MilestoneKind.Time;
+}
+
+public static class MilestoneBuilder
+{
+	/// <summary>The game's dagger thresholds.</summary>
+	private static readonly (double Seconds, string Name)[] Daggers =
+	[
+		(60, "Bronze"),
+		(120, "Silver"),
+		(250, "Golden"),
+		(500, "Devil"),
+		(1000, "Leviathan"),
+	];
+
+	public static string TimeName(double seconds)
+	{
+		foreach ((double s, string name) in Daggers)
+		{
+			if (Math.Abs(s - seconds) < 0.0001)
+				return $"{name} {seconds:0}s";
+		}
+
+		return seconds.ToString("0.####", CultureInfo.InvariantCulture) + "s";
+	}
+
+	/// <summary>The list used until the user builds or writes their own: level-ups and dagger thresholds, with nothing to compare against.</summary>
+	public static List<Milestone> Defaults() =>
+	[
+		new() { Kind = MilestoneKind.Level, Value = 2 },
+		new() { Kind = MilestoneKind.Time, Value = 60 },
+		new() { Kind = MilestoneKind.Level, Value = 3 },
+		new() { Kind = MilestoneKind.Time, Value = 120 },
+		new() { Kind = MilestoneKind.Level, Value = 4 },
+		new() { Kind = MilestoneKind.Time, Value = 250 },
+		new() { Kind = MilestoneKind.Time, Value = 500 },
+		new() { Kind = MilestoneKind.Time, Value = 1000 },
+	];
+
+	/// <summary>
+	/// Builds a full list from a replay: each level-up the run reached, its gems at every dagger threshold
+	/// and every 100 seconds, and a last split at the run's final time. Sorted by when the run got there.
+	/// </summary>
+	public static List<Milestone> FromReplay(ReplayData replay, double finalTime)
+	{
+		List<(double At, Milestone Milestone)> items = [];
+
+		for (int level = 2; level <= 4; level++)
+		{
+			if (LevelTime(replay, level) is double t)
+				items.Add((t, new Milestone { Kind = MilestoneKind.Level, Value = level, Reference = Math.Round(t, 2) }));
+		}
+
+		SortedSet<double> marks = [];
+		foreach ((double seconds, _) in Daggers)
+			marks.Add(seconds);
+		for (double t = 100; t < finalTime; t += 100)
+			marks.Add(t);
+
+		foreach (double mark in marks.Where(m => m > replay.StartTime && m < finalTime))
+			items.Add((mark, new Milestone { Kind = MilestoneKind.Time, Value = mark, Reference = replay.GemsAt((float)mark) }));
+
+		string who = string.IsNullOrWhiteSpace(replay.PlayerName) ? "Reference" : replay.PlayerName;
+		items.Add((finalTime, new Milestone
+		{
+			Kind = MilestoneKind.Time,
+			Value = Math.Round(finalTime, 4),
+			Name = $"{who}'s time",
+			Reference = replay.GemTimes.Count,
+		}));
+
+		return items.OrderBy(i => i.At).Select(i => i.Milestone).ToList();
+	}
+
+	/// <summary>Keeps the rows as they are and only refreshes their reference values from a replay. Kills can't be read from a replay and are left alone.</summary>
+	public static void FillReferences(IEnumerable<Milestone> milestones, ReplayData replay)
+	{
+		foreach (Milestone m in milestones)
+		{
+			switch (m.Kind)
+			{
+				case MilestoneKind.Level:
+					m.Reference = LevelTime(replay, (int)m.Value) is double level ? Math.Round(level, 2) : null;
+					break;
+				case MilestoneKind.Gems:
+					m.Reference = replay.TimeAtGems((int)m.Value) is float gems ? Math.Round(gems, 2) : null;
+					break;
+				case MilestoneKind.Time:
+					m.Reference = m.Value <= replay.EndTime + 1 ? replay.GemsAt((float)m.Value) : null;
+					break;
+			}
+		}
+	}
+
+	/// <summary>
+	/// Levels 2 and 3 come at 10 and 70 gems. Level 4 depends on stored homing daggers,
+	/// so it's taken from the first level 4 dagger the run fired.
+	/// </summary>
+	private static double? LevelTime(ReplayData replay, int level) => level switch
+	{
+		2 => replay.TimeAtGems(10),
+		3 => replay.TimeAtGems(70),
+		4 => replay.LevelTimes[2],
+		_ => null,
+	};
+}
+
+/// <summary>Live state of one milestone during a run.</summary>
+public sealed class SplitState(Milestone milestone)
+{
+	public Milestone Milestone { get; } = milestone;
+	public bool Achieved { get; set; }
+	/// <summary>Time reached, or gems held at the time mark. Only meaningful once achieved.</summary>
+	public double Measured { get; set; }
+}
+
+/// <summary>Watches the game's stats and marks milestones as they're reached.</summary>
+public sealed class SplitTracker
+{
+	private float _lastTimer;
+
+	public SplitTracker(IEnumerable<Milestone> milestones)
+	{
+		Splits = milestones.Select(m => new SplitState(m)).ToList();
+	}
+
+	public IReadOnlyList<SplitState> Splits { get; }
+
+	/// <summary>Goes up whenever anything changes, so the display only redraws when it has to.</summary>
+	public int Version { get; private set; }
+
+	/// <summary>Index of the first milestone not reached yet, or the count when all are.</summary>
+	public int Current
+	{
+		get
+		{
+			for (int i = 0; i < Splits.Count; i++)
+			{
+				if (!Splits[i].Achieved)
+					return i;
+			}
+
+			return Splits.Count;
+		}
+	}
+
+	public void Reset()
+	{
+		_lastTimer = 0;
+		bool any = false;
+		foreach (SplitState s in Splits)
+		{
+			any |= s.Achieved;
+			s.Achieved = false;
+			s.Measured = 0;
+		}
+
+		if (any)
+			Version++;
+	}
+
+	public void Update(GameStats stats)
+	{
+		// The timer going backwards means a new run (or a replay restarted).
+		if (stats.Timer < _lastTimer - 0.5f)
+			Reset();
+		_lastTimer = stats.Timer;
+
+		foreach (SplitState s in Splits)
+		{
+			if (s.Achieved)
+				continue;
+
+			Milestone m = s.Milestone;
+			switch (m.Kind)
+			{
+				case MilestoneKind.Level when stats.LevelUpTime((int)m.Value) > 0:
+					Mark(s, stats.LevelUpTime((int)m.Value));
+					break;
+				case MilestoneKind.Gems when m.Value > 0 && stats.Gems >= m.Value:
+				case MilestoneKind.Kills when m.Value > 0 && stats.Kills >= m.Value:
+					Mark(s, stats.Timer);
+					break;
+				case MilestoneKind.Time when stats.Timer >= m.Value:
+					Mark(s, stats.Gems);
+					break;
+			}
+		}
+	}
+
+	private void Mark(SplitState state, double measured)
+	{
+		state.Achieved = true;
+		state.Measured = measured;
+		Version++;
+	}
+}
