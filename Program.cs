@@ -10,6 +10,14 @@ using System.Windows;
 
 namespace DevilsAdvocate;
 
+/// <summary>What the bottom axis of the first progress graph is: the runs in order, the calendar, or the time played.</summary>
+public enum HistoryView
+{
+	ByRun,
+	ByDay,
+	ByPlayTime,
+}
+
 public sealed class OverlayConfig
 {
 	// Layout
@@ -51,7 +59,19 @@ public sealed class OverlayConfig
 	public bool ShowAccuracy { get; set; } = true;
 	public bool ShowInReplays { get; set; } = true;
 	/// <summary>The progress graph shows runs against the calendar, day by day, instead of in the order played.</summary>
-	public bool HistoryByDay { get; set; }
+	public HistoryView HistoryView { get; set; }
+	/// <summary>How settings files written before there was a third view stored the choice. Still read, so that choice isn't lost.</summary>
+	public bool HistoryByDay
+	{
+		get => HistoryView == HistoryView.ByDay;
+		set
+		{
+			if (value)
+				HistoryView = HistoryView.ByDay;
+			else if (HistoryView == HistoryView.ByDay)
+				HistoryView = HistoryView.ByRun;
+		}
+	}
 	/// <summary>Force a specific spawnset file instead of auto-detecting mods/survival or dd/survival.</summary>
 	public string? SpawnsetPath { get; set; }
 

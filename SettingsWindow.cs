@@ -64,11 +64,11 @@ public sealed class SettingsWindow : Window
 		Theme.Apply(this);
 		MinWidth = SettingsWidth + 520;
 		MinHeight = 420;
-		_progress = new ProgressView(config.Milestones ?? MilestoneBuilder.Defaults(), runs, config.HistoryByDay);
-		_progress.HistoryViewChanged += byDay =>
+		_progress = new ProgressView(config.Milestones ?? MilestoneBuilder.Defaults(), runs, config.HistoryView);
+		_progress.HistoryViewChanged += view =>
 		{
 			// Remembered straight away, without waiting for Apply: it's a view choice, not an overlay setting.
-			_config.HistoryByDay = byDay;
+			_config.HistoryView = view;
 			try
 			{
 				_config.Save();
@@ -436,7 +436,7 @@ public sealed class SettingsWindow : Window
 	/// <summary>Reads the controls into a new config. False with a message if something isn't usable.</summary>
 	private bool TryRead(out OverlayConfig config, out string error)
 	{
-		config = new OverlayConfig { X = _config.X, SpawnsetPath = _config.SpawnsetPath, HistoryByDay = _config.HistoryByDay };
+		config = new OverlayConfig { X = _config.X, SpawnsetPath = _config.SpawnsetPath, HistoryView = _config.HistoryView };
 		error = "";
 
 		if (!Read(_edgeMargin, "Distance from that edge", -4000, 4000, out double edgeMargin, ref error) ||

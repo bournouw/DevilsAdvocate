@@ -96,9 +96,15 @@ Every run you finish while Devil's Advocate is open is added to a log on your PC
 
 <img src="docs/window.png" width="900" alt="The app window: settings on the left, progress graphs on the right">
 
-- **Time survived, run by run or day by day.** Run by run is one dot per run, oldest on the left. Day by day puts the calendar along the bottom: each day's runs sit in one column, with that day's best picked out and days you didn't play left empty. Both have a line for your best so far, and each time milestone is a dashed line across the graph, with the next one past your best picked out. The switch is above the graph and is remembered.
+- **Time survived, run by run, day by day or by time played.** Run by run is one dot per run, oldest on the left. Day by day puts the calendar along the bottom: each day's runs sit in one column, with that day's best picked out and days you didn't play left empty. By time played puts the time you have spent in logged runs along the bottom, so a run sits at the amount of play it took to get there and the graph shows what the practice bought. All three have a line for your best so far, and each time milestone is a dashed line across the graph, with the next one past your best picked out. The switch is above the graph and is remembered.
 
   <img src="docs/by-day.png" width="700" alt="The first graph on its day-by-day view">
+
+  <img src="docs/by-play-time.png" width="700" alt="The first graph against time played">
+
+- **Run details.** Click a dot in a graph and everything the log holds about that run is listed under the first graph: exact time, gems, kills and accuracy, when each hand level arrived, how the run ended and which enemy did it, the last spawn before the end, the most enemies alive and homing daggers held at once, gems lost, and kills by enemy type. Below that is the time played: the total in this log, the total up to the picked run, and your lifetime totals from the leaderboard (time played, runs, kills, gems, accuracy) once **Add leaderboard best** has been pressed.
+
+  <img src="docs/run-details.png" width="700" alt="The details of one run, with the time played in all">
 
 - **Where your runs end, against the spawn schedule.** Time runs left to right, every spawn is a faint line, and every death is a dot at the moment it happened. The stretch after the spawn that came before the most deaths is shaded and named, and the bars underneath rank the spawns by how many runs ended after them. Hover a line to see what spawns there.
 - **Gems through one run.** The picked run in red and your best run in grey, over the gem targets from the milestone list. Above the dashed line is ahead of target. Diamonds mark deadlines for a level or a gem count. Click a dot in either graph above it to look at another run; hover any graph for the numbers.
@@ -106,11 +112,11 @@ Every run you finish while Devil's Advocate is open is added to a log on your PC
 
 The graphs use whatever milestone list the overlay is using, so a list built from a replay turns them into a comparison with that run. The spawn schedule is the one from the spawnset the game last ran.
 
-**Add leaderboard best** fetches your best run from the game's leaderboard, with its replay when the server has one, and adds it to the log. Type your name as it appears in the game; once the game has been seen with this app open, the name is filled in and looked up by your player id, so it can't be mistaken for another player with the same name. If several players share the name you typed, the app lists them with their ids and you type the id instead. The leaderboard doesn't record when a run was played, so this run is listed first, marked "from the leaderboard, date unknown".
+**Add leaderboard best** fetches your best run from the game's leaderboard, with its replay when the server has one, and adds it to the log, along with your rank and lifetime totals. If that run is already in the log, pressing it again brings the rank and totals up to date. Type your name as it appears in the game; once the game has been seen with this app open, the name is filled in and looked up by your player id, so it can't be mistaken for another player with the same name. If several players share the name you typed, the app lists them with their ids and you type the id instead. The leaderboard doesn't record when a run was played, so this run is listed first, marked "from the leaderboard, date unknown".
 
-**Import saved replays** adds the runs you have saved as replays in the game (`%APPDATA%\DevilDaggers`), so the history can reach back before the log began. Replays of other players, practice starts and runs already in the log are left out.
+**Import saved replays** adds the runs you have saved as replays in the game (`%APPDATA%\DevilDaggers`), so the history can reach back before the log began. Replays of other players, practice starts and runs already in the log are left out, except that a replay of a logged run fills in how that run ended if the log doesn't say.
 
-What is logged for each run: when it started, the final time, gems, kills, daggers fired and hit, when each hand level arrived, and the gem count at every second. Replays, runs you restart or quit without dying, runs under 10 seconds and runs the overlay joined partway through are not logged. The log is `%LOCALAPPDATA%\DevilsAdvocate\runs.jsonl`, one line per run, and never leaves your PC.
+What is logged for each run: when it started, the final time, gems, kills (in total and by enemy type), daggers fired and hit, when each hand level arrived, the gem count at every second, how the run ended, the most enemies alive and homing daggers held, gems lost, and when the Leviathan and Orb died if they did. Runs brought in from a replay or the leaderboard carry less: the leaderboard knows the totals and the cause of death, a replay adds the gems through time. Replays, runs you restart or quit without dying, runs under 10 seconds and runs the overlay joined partway through are not logged. The log is `%LOCALAPPDATA%\DevilsAdvocate\runs.jsonl`, one line per run, and never leaves your PC.
 
 ## Build and run
 

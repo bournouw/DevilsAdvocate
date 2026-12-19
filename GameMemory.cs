@@ -24,7 +24,16 @@ public readonly record struct GameStats(
 	float LevelUpTime2 = 0,
 	float LevelUpTime3 = 0,
 	float LevelUpTime4 = 0,
-	int[]? KillsByType = null)
+	int[]? KillsByType = null,
+	int DeathType = -1,
+	int GemsDespawned = 0,
+	int GemsEaten = 0,
+	float LeviathanDownTime = 0,
+	float OrbDownTime = 0,
+	int HomingMax = 0,
+	float HomingMaxTime = 0,
+	int EnemiesAliveMax = 0,
+	float EnemiesAliveMaxTime = 0)
 {
 	/// <summary>
 	/// Kills of one enemy type so far. <see cref="KillsByType"/> is in the game's own order:
@@ -199,7 +208,16 @@ public sealed class GameMemory : IDisposable
 			LevelUpTime2: BitConverter.ToSingle(_buffer, 224),
 			LevelUpTime3: BitConverter.ToSingle(_buffer, 228),
 			LevelUpTime4: BitConverter.ToSingle(_buffer, 232),
-			KillsByType: killsByType);
+			KillsByType: killsByType,
+			DeathType: _buffer[170],
+			GemsDespawned: BitConverter.ToInt32(_buffer, 84),
+			GemsEaten: BitConverter.ToInt32(_buffer, 88),
+			LeviathanDownTime: BitConverter.ToSingle(_buffer, 236),
+			OrbDownTime: BitConverter.ToSingle(_buffer, 240),
+			HomingMax: BitConverter.ToInt32(_buffer, 248),
+			HomingMaxTime: BitConverter.ToSingle(_buffer, 252),
+			EnemiesAliveMax: BitConverter.ToInt32(_buffer, 256),
+			EnemiesAliveMaxTime: BitConverter.ToSingle(_buffer, 260));
 		return true;
 	}
 

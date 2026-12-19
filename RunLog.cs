@@ -33,6 +33,32 @@ public sealed class RunRecord
 	/// was played, so <see cref="Started"/> is then only when it was fetched, and the run is listed first.
 	/// </summary>
 	public bool? FromLeaderboard { get; set; }
+	/// <summary>The game's number for how the run ended: 0 fell off the arena, 1 to 16 an enemy type. Null when it wasn't recorded.</summary>
+	public int? DeathType { get; set; }
+	/// <summary>The most enemies alive at once, and when. Only known for runs recorded as they were played.</summary>
+	public int? EnemiesAliveMax { get; set; }
+	public double? EnemiesAliveMaxTime { get; set; }
+	/// <summary>The most homing daggers held at once, and when.</summary>
+	public int? HomingMax { get; set; }
+	public double? HomingMaxTime { get; set; }
+	/// <summary>Gems that vanished before being picked up, and gems eaten by enemies.</summary>
+	public int? GemsDespawned { get; set; }
+	public int? GemsEaten { get; set; }
+	/// <summary>When the Leviathan and then the Orb were killed, if they were.</summary>
+	public double? LeviathanDown { get; set; }
+	public double? OrbDown { get; set; }
+	/// <summary>For the run that is the player's best on the leaderboard: its rank, the player's name there, and when that was looked up.</summary>
+	public int? Rank { get; set; }
+	public string? Player { get; set; }
+	public DateTime? LeaderboardChecked { get; set; }
+	/// <summary>The player's lifetime totals as the leaderboard gave them at <see cref="LeaderboardChecked"/>.</summary>
+	public LifetimeTotals? Lifetime { get; set; }
+
+	/// <summary>How the run came to be in the log, as words.</summary>
+	[JsonIgnore]
+	public string Source => FromLeaderboard == true ? "fetched from the leaderboard"
+		: KillsByType != null ? "recorded as it was played"
+		: "imported from a saved replay";
 
 	/// <summary>When the run was played, as words.</summary>
 	[JsonIgnore]
@@ -84,7 +110,10 @@ public static class RunLog
 		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
 	};
 
-	public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DevilsAdvocate");
+	/// <summary>Set by tests to keep them away from the real log. Never set by the app.</summary>
+	internal static string? FolderOverride { get; set; }
+
+	public static string Folder => FolderOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DevilsAdvocate");
 
 	public static string FilePath => Path.Combine(Folder, "runs.jsonl");
 
@@ -161,6 +190,7 @@ public static class RunLog
 		int player = replays.GroupBy(r => r.Replay.HeaderPlayerId).OrderByDescending(g => g.Count()).First().Key;
 		List<RunRecord> existing = Load();
 		int added = 0, others = 0, practice = 0, known = 0, tooShort = 0;
+		Dictionary<(double Time, int Gems), int> causes = [];
 		List<string> lines = [];
 		foreach ((ReplayData replay, DateTime saved) in replays.OrderBy(r => r.Saved))
 		{
@@ -183,8 +213,11 @@ public static class RunLog
 			}
 
 			RunRecord run = FromReplay(replay, replay.HeaderTime, saved.AddSeconds(-replay.HeaderTime));
-			if (existing.Any(r => Math.Abs(r.Time - run.Time) < 0.02 && r.Gems == run.Gems))
+			if (existing.FirstOrDefault(r => Math.Abs(r.Time - run.Time) < 0.02 && r.Gems == run.Gems) is RunRecord same)
 			{
+				// Already logged, but the replay may know how the run ended where the log doesn't yet.
+				if (same.DeathType == null && run.DeathType is int cause)
+					causes[(same.Time, same.Gems)] = cause;
 				known++;
 				continue;
 			}
@@ -209,6 +242,14 @@ public static class RunLog
 			Changed?.Invoke();
 		}
 
+		int filled = causes.Count == 0 ? 0 : Update(r =>
+		{
+			if (r.DeathType != null || !causes.TryGetValue((r.Time, r.Gems), out int cause))
+				return false;
+			r.DeathType = cause;
+			return true;
+		});
+
 		List<string> skipped = [];
 		if (known > 0)
 			skipped.Add($"{known} already in the log");
@@ -220,7 +261,9 @@ public static class RunLog
 			skipped.Add($"{tooShort} shorter than {RunRecorder.ShortestLoggedRun:0} seconds");
 		if (unreadable > 0)
 			skipped.Add($"{unreadable} unreadable");
-		return $"Imported {added} saved replay{(added == 1 ? "" : "s")}." + (skipped.Count > 0 ? " Left out: " + string.Join(", ", skipped) + "." : "");
+		return $"Imported {added} saved replay{(added == 1 ? "" : "s")}."
+			+ (filled > 0 ? $" Filled in how {filled} logged run{(filled == 1 ? "" : "s")} ended." : "")
+			+ (skipped.Count > 0 ? " Left out: " + string.Join(", ", skipped) + "." : "");
 	}
 
 	/// <summary>
@@ -240,6 +283,7 @@ public static class RunLog
 		run.DaggersFired = entry.DaggersFired;
 		run.DaggersHit = entry.DaggersHit;
 		run.FromLeaderboard = true;
+		Stamp(run, entry);
 		return run;
 	}
 
@@ -248,7 +292,19 @@ public static class RunLog
 	{
 		string what = $"{entry.Name}'s leaderboard best, {entry.Time.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}s at rank {entry.Rank}";
 		if (Load().Any(r => Math.Abs(r.Time - entry.Time) < 0.02 && r.Gems == entry.Gems))
-			return $"{what}, is already in the log.";
+		{
+			// The run itself is known; its rank and the player's lifetime totals move on, so those are refreshed.
+			int refreshed = Update(r =>
+			{
+				if (Math.Abs(r.Time - entry.Time) >= 0.02 || r.Gems != entry.Gems)
+					return false;
+				Stamp(r, entry);
+				return true;
+			});
+			return refreshed > 0
+				? $"{what}, is already in the log. Its rank and lifetime totals were brought up to date."
+				: $"{what}, is already in the log.";
+		}
 
 		RunRecord run = FromLeaderboard(entry, replay);
 		try
@@ -265,6 +321,65 @@ public static class RunLog
 		return run.GemsBySecond.Length > 0
 			? $"Added {what}."
 			: $"Added {what}. The server has no replay of that run, so only its totals are known.";
+	}
+
+	/// <summary>Puts what the leaderboard says about a player's best run onto its log entry.</summary>
+	private static void Stamp(RunRecord run, LeaderboardEntry entry)
+	{
+		run.Rank = entry.Rank;
+		run.Player = entry.Name;
+		run.LeaderboardChecked = new DateTime(DateTime.Now.Ticks - DateTime.Now.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Local);
+		run.Lifetime = entry.Lifetime;
+		if (entry.DeathType is >= 0 and <= 16)
+			run.DeathType ??= entry.DeathType;
+	}
+
+	/// <summary>
+	/// Changes runs already in the log. Each line is read, offered to <paramref name="change"/>, and written back
+	/// only if that returned true; every other line, readable or not, is kept exactly as it was.
+	/// The new file replaces the old one in a single step. Returns how many runs changed.
+	/// </summary>
+	public static int Update(Func<RunRecord, bool> change)
+	{
+		int changed = 0;
+		try
+		{
+			if (!File.Exists(FilePath))
+				return 0;
+
+			string[] lines = File.ReadAllLines(FilePath);
+			for (int i = 0; i < lines.Length; i++)
+			{
+				if (string.IsNullOrWhiteSpace(lines[i]))
+					continue;
+				try
+				{
+					if (JsonSerializer.Deserialize<RunRecord>(lines[i], JsonOptions) is RunRecord run && change(run))
+					{
+						lines[i] = JsonSerializer.Serialize(run, JsonOptions);
+						changed++;
+					}
+				}
+				catch (JsonException)
+				{
+					// Left as it is.
+				}
+			}
+
+			if (changed == 0)
+				return 0;
+
+			string temporary = FilePath + ".new";
+			File.WriteAllLines(temporary, lines);
+			File.Move(temporary, FilePath, overwrite: true);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return 0;
+		}
+
+		Changed?.Invoke();
+		return changed;
 	}
 
 	private static RunRecord FromReplay(ReplayData replay, double time, DateTime started)
@@ -285,6 +400,7 @@ public static class RunLog
 			Level3 = Rounded(replay.TimeAtGems(70)),
 			Level4 = Rounded(replay.LevelTimes[2]),
 			GemsBySecond = gems,
+			DeathType = replay.HeaderDeathType is >= 0 and <= 16 ? replay.HeaderDeathType : null,
 		};
 	}
 
@@ -381,6 +497,16 @@ public sealed class RunRecorder
 			GemsBySecond = _gems.ToArray(),
 			KillsByType = final.KillsByType,
 			Spawnset = final.SurvivalHash is { Length: > 0 } hash && hash.Any(b => b != 0) ? Convert.ToHexString(hash) : null,
+			// How the run ended is only set once the player is dead, so it comes from the death reading alone.
+			DeathType = death.Timer >= _last.Timer && death.DeathType is >= 0 and <= 16 ? death.DeathType : null,
+			EnemiesAliveMax = final.EnemiesAliveMax > 0 ? final.EnemiesAliveMax : null,
+			EnemiesAliveMaxTime = final.EnemiesAliveMax > 0 ? Math.Round(final.EnemiesAliveMaxTime, 2) : null,
+			HomingMax = final.HomingMax > 0 ? final.HomingMax : null,
+			HomingMaxTime = final.HomingMax > 0 ? Math.Round(final.HomingMaxTime, 2) : null,
+			GemsDespawned = final.KillsByType != null ? final.GemsDespawned : null,
+			GemsEaten = final.KillsByType != null ? final.GemsEaten : null,
+			LeviathanDown = Level(final.LeviathanDownTime),
+			OrbDown = Level(final.OrbDownTime),
 		});
 	}
 

@@ -112,23 +112,29 @@ internal abstract class Chart : FrameworkElement
 }
 
 /// <summary>
-/// How long runs lasted, either run by run or day by day. Run by run, every logged run is a dot, oldest on
-/// the left. Day by day, the bottom axis is the calendar: each day's runs sit in one column, with that day's
-/// best picked out. Either way a grey line carries the best so far, and each time milestone is a dashed
-/// line across the chart, so the gap up to the next one is plain.
+/// How long runs lasted, in one of three views. Run by run, every logged run is a dot, oldest on the left.
+/// Day by day, the bottom axis is the calendar: each day's runs sit in one column, with that day's best
+/// picked out. By time played, the bottom axis is the time spent in logged runs so far, so the graph shows
+/// what the practice bought. In every view a grey line carries the best so far, and each time milestone is
+/// a dashed line across the chart, so the gap up to the next one is plain.
 /// </summary>
 internal sealed class HistoryChart : Chart
 {
 	private const double LeftGutter = 46;
 	private const double RightGutter = 178;
 
-	/// <summary>One position along the bottom axis: a single run, or all the runs of one day.</summary>
-	private sealed record Column(string Label, DateTime Day, List<int> Runs, int Best);
+	/// <summary>
+	/// One position along the bottom axis: a single run, or all the runs of one day.
+	/// <paramref name="Played"/> is the time spent in logged runs up to the end of this one, in seconds.
+	/// </summary>
+	private sealed record Column(string Label, DateTime Day, List<int> Runs, int Best, double Played = 0);
 
 	private IReadOnlyList<RunRecord> _runs = [];
 	private IReadOnlyList<Milestone> _milestones = [];
 	private List<Column> _columns = [];
-	private bool _byDay;
+	private readonly List<double> _xs = [];
+	private readonly List<double> _ys = [];
+	private HistoryView _view;
 	private int _undated;
 	private int _selected = -1;
 	private int _hover = -1;
@@ -138,22 +144,35 @@ internal sealed class HistoryChart : Chart
 	/// <summary>Raised with the run's index when a dot is clicked. In the day view that's the day's best run.</summary>
 	public event Action<int>? RunPicked;
 
-	public void Show(IReadOnlyList<RunRecord> runs, IReadOnlyList<Milestone> milestones, int selected, bool byDay)
+	public void Show(IReadOnlyList<RunRecord> runs, IReadOnlyList<Milestone> milestones, int selected, HistoryView view)
 	{
 		_runs = runs;
 		_milestones = milestones;
 		_selected = selected;
-		_byDay = byDay;
-		_columns = byDay ? Days() : Enumerable.Range(0, runs.Count).Select(i => new Column((i + 1).ToString(CultureInfo.InvariantCulture), default, [i], i)).ToList();
+		_view = view;
+		_undated = 0;
+		_columns = view switch
+		{
+			HistoryView.ByDay => Days(),
+			HistoryView.ByPlayTime => PlayTime(),
+			_ => Enumerable.Range(0, runs.Count).Select(i => new Column((i + 1).ToString(CultureInfo.InvariantCulture), default, [i], i)).ToList(),
+		};
 		_hover = -1;
 		InvalidateVisual();
+	}
+
+	/// <summary>The runs that have a date, in the order they were played. A leaderboard best has none.</summary>
+	private List<int> Dated()
+	{
+		List<int> dated = Enumerable.Range(0, _runs.Count).Where(i => _runs[i].FromLeaderboard != true).OrderBy(i => _runs[i].Started).ToList();
+		_undated = _runs.Count - dated.Count;
+		return dated;
 	}
 
 	/// <summary>Every calendar day from the first dated run to the last, including days with no runs, so gaps in play show as gaps.</summary>
 	private List<Column> Days()
 	{
-		List<int> dated = Enumerable.Range(0, _runs.Count).Where(i => _runs[i].FromLeaderboard != true).ToList();
-		_undated = _runs.Count - dated.Count;
+		List<int> dated = Dated();
 		List<Column> days = [];
 		if (dated.Count == 0)
 			return days;
@@ -170,10 +189,26 @@ internal sealed class HistoryChart : Chart
 		return days;
 	}
 
+	/// <summary>One column per dated run, each carrying the time played in logged runs once it had ended.</summary>
+	private List<Column> PlayTime()
+	{
+		List<Column> columns = [];
+		double played = 0;
+		foreach (int run in Dated())
+		{
+			played += _runs[run].Time;
+			columns.Add(new Column("", default, [run], run, played));
+		}
+
+		return columns;
+	}
+
 	protected override void OnRender(DrawingContext dc)
 	{
 		// Painted so the whole area takes the mouse, not only the marks.
 		dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+		_xs.Clear();
+		_ys.Clear();
 		if (_runs.Count == 0)
 			return;
 
@@ -198,17 +233,39 @@ internal sealed class HistoryChart : Chart
 
 		DrawMilestones(dc, marks, best, max, Y);
 
-		if (_byDay && _undated > 0)
+		if (_view != HistoryView.ByRun && _undated > 0)
 		{
-			FormattedText note = Label($"Not on this graph: {_undated} run{(_undated == 1 ? "" : "s")} from the leaderboard, which has no date", Secondary);
+			FormattedText note = Label($"Not on this graph: {_undated} run{(_undated == 1 ? "" : "s")} from the leaderboard, which {(_undated == 1 ? "has" : "have")} no date", Secondary);
 			DrawBacked(dc, note, new Point(_plot.Left + 6, _plot.Top - 12));
 		}
 
 		if (_columns.Count == 0)
 			return;
 
-		_slot = Math.Min(_plot.Width / _columns.Count, _byDay ? 46 : 26);
-		double X(int column) => _plot.Left + (column + 0.5) * _slot;
+		// Where each column sits: equal slots, or along a time axis that ends on a round figure.
+		bool byTime = _view == HistoryView.ByPlayTime;
+		double timeStep = 0, timeMax = 0;
+		if (byTime)
+		{
+			double total = _columns[^1].Played;
+			double[] steps = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 432000, 864000];
+			timeStep = steps.FirstOrDefault(s => total / s <= 8, steps[^1] * Math.Ceiling(total / steps[^1] / 8));
+			timeMax = Math.Max(timeStep, Math.Ceiling(total / timeStep) * timeStep);
+			_slot = _columns.Count <= 60 ? 12 : _columns.Count <= 200 ? 8 : 4;
+			foreach (Column column in _columns)
+				_xs.Add(_plot.Left + column.Played / timeMax * _plot.Width);
+		}
+		else
+		{
+			_slot = Math.Min(_plot.Width / _columns.Count, _view == HistoryView.ByDay ? 46 : 26);
+			for (int column = 0; column < _columns.Count; column++)
+				_xs.Add(_plot.Left + (column + 0.5) * _slot);
+		}
+
+		foreach (Column column in _columns)
+			_ys.Add(column.Best >= 0 ? Y(_runs[column.Best].Time) : double.NaN);
+
+		double X(int column) => _xs[column];
 		List<int> played = Enumerable.Range(0, _columns.Count).Where(c => _columns[c].Best >= 0).ToList();
 
 		// The best so far, as steps.
@@ -224,7 +281,7 @@ internal sealed class HistoryChart : Chart
 				g.LineTo(new Point(X(column), Y(soFar)), true, true);
 			}
 
-			g.LineTo(new Point(Math.Min(_plot.Right, X(_columns.Count - 1) + _slot / 2), Y(soFar)), true, true);
+			g.LineTo(new Point(byTime ? X(_columns.Count - 1) : Math.Min(_plot.Right, X(_columns.Count - 1) + _slot / 2), Y(soFar)), true, true);
 		}
 
 		record.Freeze();
@@ -268,12 +325,26 @@ internal sealed class HistoryChart : Chart
 		double bestX = Math.Clamp(X(bestColumn) - bestText.Width / 2, _plot.Left + 2, _plot.Right - bestText.Width - 2);
 		DrawBacked(dc, bestText, new Point(bestX, Math.Max(0, Y(bestTime) - radius - 8 - bestText.Height)));
 
+		if (byTime)
+		{
+			// Time played along the bottom, in round steps.
+			for (double tick = 0; tick <= timeMax + 0.001; tick += timeStep)
+			{
+				double x = _plot.Left + tick / timeMax * _plot.Width;
+				dc.DrawLine(AxisPen, new Point(Math.Round(x) + 0.5, _plot.Bottom), new Point(Math.Round(x) + 0.5, _plot.Bottom + 4));
+				FormattedText text = Label(Length(tick), Secondary);
+				dc.DrawText(text, new Point(Math.Clamp(x - text.Width / 2, _plot.Left, _plot.Right - text.Width), _plot.Bottom + 6));
+			}
+
+			return;
+		}
+
 		// Run numbers, or dates, along the bottom: the first, the last where there's room, and round steps between.
 		double every = Math.Max(1, NiceStep(_columns.Count, 8));
 		double lastRight = double.MinValue;
 		for (int column = 0; column < _columns.Count; column++)
 		{
-			bool wanted = column == 0 || (_byDay ? column % every == 0 || column == _columns.Count - 1 : (column + 1) % every == 0);
+			bool wanted = column == 0 || (_view == HistoryView.ByDay ? column % every == 0 || column == _columns.Count - 1 : (column + 1) % every == 0);
 			if (!wanted)
 				continue;
 
@@ -284,6 +355,18 @@ internal sealed class HistoryChart : Chart
 			dc.DrawText(text, new Point(x, _plot.Bottom + 6));
 			lastRight = x + text.Width;
 		}
+	}
+
+	/// <summary>A length of play as an axis label or in a sentence: 0, 45m, 2h, 1h 30m; under a minute, seconds.</summary>
+	private static string Length(double seconds)
+	{
+		TimeSpan span = TimeSpan.FromSeconds(Math.Round(seconds));
+		if (span.TotalSeconds < 1)
+			return "0";
+		if (span.TotalMinutes < 1)
+			return $"{span.Seconds}s";
+		int hours = (int)span.TotalHours;
+		return hours == 0 ? $"{span.Minutes}m" : span.Minutes == 0 ? $"{hours}h" : $"{hours}h {span.Minutes}m";
 	}
 
 	private void DrawMilestones(DrawingContext dc, List<Milestone> marks, double best, double max, Func<double, double> y)
@@ -316,11 +399,29 @@ internal sealed class HistoryChart : Chart
 
 	private int ColumnAt(Point p)
 	{
-		if (_columns.Count == 0 || _slot <= 0 || p.X < _plot.Left || p.Y < _plot.Top - 12 || p.Y > _plot.Bottom + 4)
+		if (_xs.Count == 0 || _xs.Count != _columns.Count || _ys.Count != _columns.Count || _slot <= 0 || p.X < _plot.Left - 6 || p.Y < _plot.Top - 12 || p.Y > _plot.Bottom + 4)
 			return -1;
 
-		int index = (int)((p.X - _plot.Left) / _slot);
-		return index < _columns.Count ? index : -1;
+		if (_view != HistoryView.ByPlayTime)
+		{
+			int index = (int)((p.X - _plot.Left) / _slot);
+			return p.X >= _plot.Left && index < _columns.Count ? index : -1;
+		}
+
+		// Along the time axis runs aren't evenly spaced: take the nearest dot, if it's close enough to mean it.
+		int nearest = -1;
+		double closest = 16 * 16;
+		for (int column = 0; column < _columns.Count; column++)
+		{
+			double dx = _xs[column] - p.X, dy = _ys[column] - p.Y;
+			if (dx * dx + dy * dy < closest)
+			{
+				closest = dx * dx + dy * dy;
+				nearest = column;
+			}
+		}
+
+		return nearest;
 	}
 
 	protected override void OnMouseMove(MouseEventArgs e)
@@ -339,11 +440,12 @@ internal sealed class HistoryChart : Chart
 
 	private string Describe(Column column)
 	{
-		if (!_byDay)
+		if (_view != HistoryView.ByDay)
 		{
 			RunRecord run = _runs[column.Best];
 			string accuracy = run.DaggersFired > 0 ? $", {100.0 * run.DaggersHit / run.DaggersFired:0.0}% accuracy" : "";
-			return $"Run {column.Best + 1}, {run.When}\n{Seconds(run.Time)}, {run.Gems} gems{accuracy}";
+			string after = _view == HistoryView.ByPlayTime ? $"\nAfter {Length(column.Played)} of logged play" : "";
+			return $"Run {column.Best + 1}, {run.When}\n{Seconds(run.Time)}, {run.Gems} gems{accuracy}{after}";
 		}
 
 		string day = column.Day.ToString("d MMM yyyy", CultureInfo.InvariantCulture);

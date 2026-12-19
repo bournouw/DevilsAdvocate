@@ -28,7 +28,12 @@ public sealed class ProgressView : ContentControl
 	private readonly GroupBox _historyGroup = new() { Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(2) };
 	private readonly Button _byRun = new() { Content = "Run by run", Padding = new Thickness(12, 3, 12, 3) };
 	private readonly Button _byDay = new() { Content = "Day by day", Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(-1, 0, 0, 0) };
-	private bool _historyByDay;
+	private readonly Button _byPlayTime = new() { Content = "By time played", Padding = new Thickness(12, 3, 12, 3), Margin = new Thickness(-1, 0, 0, 0) };
+	private HistoryView _historyView;
+	private readonly TextBlock _detailsCaption = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 8, 8, 2) };
+	private readonly Grid _details = new() { Margin = new Thickness(8, 0, 8, 0) };
+	private readonly StackPanel _killsByEnemy = new() { Margin = new Thickness(8, 8, 8, 0) };
+	private readonly Grid _totals = new() { Margin = new Thickness(8, 0, 8, 6) };
 	private readonly DeathChart _deaths = new() { Height = 170, Margin = new Thickness(6, 6, 6, 0) };
 	private readonly Grid _deadliest = new() { Margin = new Thickness(8, 4, 8, 8) };
 	private readonly RunChart _runChart = new() { Height = 290, Margin = new Thickness(6) };
@@ -50,10 +55,10 @@ public sealed class ProgressView : ContentControl
 
 	/// <param name="milestones">The milestone list to draw over the graphs.</param>
 	/// <param name="runs">Runs to show. Null reads the log and keeps up with it as runs are added.</param>
-	/// <param name="historyByDay">Whether the first graph starts on its day-by-day view.</param>
-	public ProgressView(IReadOnlyList<Milestone> milestones, IReadOnlyList<RunRecord>? runs = null, bool historyByDay = false)
+	/// <param name="historyView">The view the first graph starts on.</param>
+	public ProgressView(IReadOnlyList<Milestone> milestones, IReadOnlyList<RunRecord>? runs = null, HistoryView historyView = HistoryView.ByRun)
 	{
-		_historyByDay = historyByDay;
+		_historyView = historyView;
 		_milestones = milestones;
 		_live = runs == null;
 		_runs = runs?.ToList() ?? RunLog.Load();
@@ -65,18 +70,30 @@ public sealed class ProgressView : ContentControl
 		_deaths.RunPicked += Pick;
 
 		_charts.Children.Add(_tiles);
-		// The first graph has two views of the same runs: in the order they were played, or against the calendar.
-		_byRun.Click += (_, _) => SetHistoryView(byDay: false);
-		_byDay.Click += (_, _) => SetHistoryView(byDay: true);
+		// The first graph has three views of the same runs: in the order they were played, against the calendar,
+		// or against the time spent playing.
+		_byRun.Click += (_, _) => SetHistoryView(HistoryView.ByRun);
+		_byDay.Click += (_, _) => SetHistoryView(HistoryView.ByDay);
+		_byPlayTime.Click += (_, _) => SetHistoryView(HistoryView.ByPlayTime);
 		StackPanel views = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 8, 8, 0) };
 		views.Children.Add(new TextBlock { Text = "Show progress", Foreground = Theme.Brush("Dim"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
 		views.Children.Add(_byRun);
 		views.Children.Add(_byDay);
+		views.Children.Add(_byPlayTime);
 		StackPanel history = new();
 		history.Children.Add(views);
 		history.Children.Add(_history);
 		_historyGroup.Content = history;
 		_charts.Children.Add(_historyGroup);
+
+		// Everything known about the run that was clicked, directly under the graph it was clicked in.
+		StackPanel details = new();
+		details.Children.Add(_detailsCaption);
+		details.Children.Add(_details);
+		details.Children.Add(_killsByEnemy);
+		details.Children.Add(new TextBlock { Text = "Time played", FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 12, 8, 0) });
+		details.Children.Add(_totals);
+		_charts.Children.Add(Group("Run details", details));
 		StackPanel deaths = new();
 		deaths.Children.Add(_deaths);
 		deaths.Children.Add(_deadliest);
@@ -189,24 +206,29 @@ public sealed class ProgressView : ContentControl
 		}
 	}
 
-	/// <summary>Raised when the user switches the first graph between its two views, with true for day by day.</summary>
-	public event Action<bool>? HistoryViewChanged;
+	/// <summary>Raised when the user switches the first graph to another of its views.</summary>
+	public event Action<HistoryView>? HistoryViewChanged;
 
-	private void SetHistoryView(bool byDay)
+	private void SetHistoryView(HistoryView view)
 	{
-		if (_historyByDay == byDay)
+		if (_historyView == view)
 			return;
 
-		_historyByDay = byDay;
+		_historyView = view;
 		Refresh();
-		HistoryViewChanged?.Invoke(byDay);
+		HistoryViewChanged?.Invoke(view);
 	}
 
-	/// <summary>Marks which of the two view buttons is the one in use.</summary>
+	/// <summary>Marks which of the view buttons is the one in use.</summary>
 	private void ShowHistoryView()
 	{
-		_historyGroup.Header = _historyByDay ? "Time survived, day by day (seconds)" : "Time survived, run by run (seconds)";
-		foreach ((Button button, bool on) in new[] { (_byRun, !_historyByDay), (_byDay, _historyByDay) })
+		_historyGroup.Header = _historyView switch
+		{
+			HistoryView.ByDay => "Time survived, day by day (seconds)",
+			HistoryView.ByPlayTime => "Time survived (seconds), against time played in logged runs",
+			_ => "Time survived, run by run (seconds)",
+		};
+		foreach ((Button button, bool on) in new[] { (_byRun, _historyView == HistoryView.ByRun), (_byDay, _historyView == HistoryView.ByDay), (_byPlayTime, _historyView == HistoryView.ByPlayTime) })
 		{
 			button.Background = Theme.Brush(on ? "Selected" : "Surface");
 			button.BorderBrush = Theme.Brush(on ? "EdgeBright" : "Edge");
@@ -270,14 +292,163 @@ public sealed class ProgressView : ContentControl
 
 		FillTiles(best);
 		ShowHistoryView();
-		_history.Show(_runs, _milestones, _selected, _historyByDay);
+		_history.Show(_runs, _milestones, _selected, _historyView);
 		_deaths.Show(_runs, SpawnSchedule.Current, _selected);
 		FillDeadliest();
 		_runChart.Show(run, best, _milestones);
-		_runCaption.Text = $"Run {_selected + 1} of {_runs.Count}, {run.When}"
-			+ (ReferenceEquals(run, best) ? ", your best." : ".")
-			+ " Click a dot in either graph above to look at another run; in the day-by-day view a click picks that day's best.";
+		_runCaption.Text = $"Run {_selected + 1} of {_runs.Count}, {run.When}" + (ReferenceEquals(run, best) ? ", your best." : ".");
+		FillDetails(run, best);
 		FillTable(run);
+	}
+
+	/// <summary>
+	/// Everything the log holds about one run, as labelled figures, followed by how much has been played in all:
+	/// in this log, and over the player's lifetime when the leaderboard has been asked.
+	/// </summary>
+	private void FillDetails(RunRecord run, RunRecord best)
+	{
+		Brush dim = Theme.Brush("Dim");
+		_detailsCaption.Inlines.Clear();
+		_detailsCaption.Inlines.Add(new System.Windows.Documents.Run($"Run {_selected + 1} of {_runs.Count}") { FontWeight = FontWeights.SemiBold });
+		string played = run.FromLeaderboard == true ? "date unknown" : run.Started.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+		_detailsCaption.Inlines.Add(new System.Windows.Documents.Run($"  ·  {played}  ·  {run.Source}. Click a dot in a graph to look at another run; in the day-by-day view a click picks that day's best.") { Foreground = dim });
+
+		List<UIElement> cells = [];
+		int longer = _runs.Count(r => r.Time > run.Time);
+		cells.Add(Cell("Time survived", run.Time.ToString("0.0000", CultureInfo.InvariantCulture) + "s",
+			(ReferenceEquals(run, best) ? "your best" : $"{Seconds(best.Time - run.Time)} short of your best")
+			+ (_runs.Count > 1 ? $", {(longer == 0 ? "the" : Ordinal(longer + 1))} longest of {_runs.Count}" : "")));
+		double minutes = run.Time / 60;
+		cells.Add(Cell("Gems", Count(run.Gems), minutes > 0 ? $"{(run.Gems / minutes).ToString("0.0", CultureInfo.InvariantCulture)} a minute" : ""));
+		cells.Add(run.Kills > 0 || run.KillsByType != null
+			? Cell("Kills", Count(run.Kills), minutes > 0 ? $"{(run.Kills / minutes).ToString("0.0", CultureInfo.InvariantCulture)} a minute" : "")
+			: Cell("Kills", "Not recorded", ""));
+		cells.Add(run.DaggersFired > 0
+			? Cell("Accuracy", (100.0 * run.DaggersHit / run.DaggersFired).ToString("0.0", CultureInfo.InvariantCulture) + "%", $"{Count(run.DaggersHit)} of {Count(run.DaggersFired)} daggers hit")
+			: Cell("Accuracy", "Not recorded", ""));
+
+		bool levelsKnown = run.GemsBySecond.Length > 0 || run.Level2 != null;
+		for (int level = 2; level <= 4; level++)
+		{
+			cells.Add(run.LevelTime(level) is double at ? Cell($"Level {level} hand", Seconds(at), "into the run")
+				: Cell($"Level {level} hand", levelsKnown ? "Not reached" : "Not recorded", ""));
+		}
+
+		cells.Add(GameNames.Death(run.DeathType) is string death
+			? Cell("How it ended", death, GameNames.Killer(run.DeathType) ?? "")
+			: Cell("How it ended", "Not recorded", "recorded for runs from now on"));
+
+		IReadOnlyList<SpawnGroup> groups = SpawnSchedule.Current;
+		int lastSpawn = SpawnSchedule.LastBefore(groups, run.Time);
+		if (lastSpawn >= 0)
+			cells.Add(Cell("Last spawn before the end", SpawnSchedule.Describe(groups[lastSpawn]), $"at {groups[lastSpawn].Time:0}s, {Seconds(run.Time - groups[lastSpawn].Time)} before the run ended"));
+		if (run.EnemiesAliveMax is int alive)
+			cells.Add(Cell("Most enemies alive", Count(alive), run.EnemiesAliveMaxTime is double when ? $"at {Seconds(when)}" : ""));
+		if (run.HomingMax is int homing)
+			cells.Add(Cell("Most homing daggers", Count(homing), run.HomingMaxTime is double when ? $"at {Seconds(when)}" : ""));
+		if (run.GemsDespawned is int despawned && run.GemsEaten is int eaten)
+			cells.Add(Cell("Gems lost", Count(despawned + eaten), $"{Count(despawned)} vanished, {Count(eaten)} eaten"));
+		if (run.LeviathanDown is double leviathan)
+			cells.Add(Cell("Leviathan killed", Seconds(leviathan), run.OrbDown is double orb ? $"Orb killed at {Seconds(orb)}" : "Orb not killed"));
+		if (run.Rank is int rank)
+			cells.Add(Cell("Leaderboard rank", Count(rank), run.LeaderboardChecked is DateTime asOf ? $"{run.Player}'s best, as of {asOf:d MMM yyyy}" : ""));
+		Lay(_details, cells);
+
+		// Kills by enemy type, most killed first. Only runs recorded as they were played have these.
+		_killsByEnemy.Children.Clear();
+		List<(string Name, int Count)> kinds = run.KillsByType == null ? [] : run.KillsByType
+			.Select((count, index) => (Name: index < GameNames.EnemyKinds.Length ? GameNames.EnemyKinds[index] : "", Count: count))
+			.Where(k => k.Count > 0 && k.Name.Length > 0)
+			.OrderByDescending(k => k.Count)
+			.ToList();
+		_killsByEnemy.Visibility = kinds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+		if (kinds.Count > 0)
+		{
+			_killsByEnemy.Children.Add(new TextBlock { Text = "Kills by enemy", Foreground = dim, FontSize = 12, Margin = new Thickness(0, 0, 0, 2) });
+			WrapPanel list = new();
+			foreach ((string name, int count) in kinds)
+			{
+				TextBlock item = new() { Margin = new Thickness(0, 0, 18, 2) };
+				item.Inlines.Add(new System.Windows.Documents.Run(name + " ") { Foreground = dim });
+				item.Inlines.Add(new System.Windows.Documents.Run(Count(count)) { FontWeight = FontWeights.SemiBold });
+				list.Children.Add(item);
+			}
+
+			_killsByEnemy.Children.Add(list);
+		}
+
+		// Totals: what this log adds up to, and the lifetime figures from the latest leaderboard lookup.
+		List<UIElement> totals = [];
+		totals.Add(Cell("In this log", Duration(_runs.Sum(r => r.Time)), $"{Count(_runs.Count)} run{(_runs.Count == 1 ? "" : "s")}; restarts and runs under {RunRecorder.ShortestLoggedRun:0}s aren't logged"));
+		if (run.FromLeaderboard != true)
+		{
+			List<RunRecord> upTo = _runs.Where(r => r.FromLeaderboard != true && r.Started <= run.Started).ToList();
+			totals.Add(Cell("Logged up to this run", Duration(upTo.Sum(r => r.Time)), $"{Count(upTo.Count)} run{(upTo.Count == 1 ? "" : "s")}, this one included"));
+		}
+
+		RunRecord? ranked = _runs.Where(r => r.Lifetime != null).OrderByDescending(r => r.LeaderboardChecked).FirstOrDefault();
+		if (ranked?.Lifetime is LifetimeTotals life)
+		{
+			string asOf = ranked.LeaderboardChecked is DateTime checkedOn ? $", as of {checkedOn:d MMM yyyy}" : "";
+			totals.Add(Cell("Lifetime, all runs ever", Duration(life.Seconds), $"{ranked.Player} on the leaderboard{asOf}"));
+			totals.Add(Cell("Lifetime runs", Count(life.Deaths), life.Deaths > 0 ? $"{Seconds(life.Seconds / life.Deaths)} on average" : ""));
+			totals.Add(Cell("Lifetime kills", Count(life.Kills), life.Deaths > 0 ? $"{(life.Kills / (double)life.Deaths).ToString("0.0", CultureInfo.InvariantCulture)} a run" : ""));
+			totals.Add(Cell("Lifetime gems", Count(life.Gems), life.Deaths > 0 ? $"{(life.Gems / (double)life.Deaths).ToString("0.0", CultureInfo.InvariantCulture)} a run" : ""));
+			if (life.DaggersFired > 0)
+				totals.Add(Cell("Lifetime accuracy", (100.0 * life.DaggersHit / life.DaggersFired).ToString("0.0", CultureInfo.InvariantCulture) + "%", $"{Count(life.DaggersHit)} of {Count(life.DaggersFired)} daggers hit"));
+		}
+		else
+		{
+			totals.Add(Cell("Lifetime, all runs ever", "Not looked up", "press Add leaderboard best below"));
+		}
+
+		Lay(_totals, totals);
+	}
+
+	/// <summary>One labelled figure: a small label, the value, and a note under it.</summary>
+	private static UIElement Cell(string label, string value, string note)
+	{
+		StackPanel panel = new() { Margin = new Thickness(0, 8, 14, 0) };
+		panel.Children.Add(new TextBlock { Text = label, Foreground = Theme.Brush("Dim"), FontSize = 12 });
+		panel.Children.Add(new TextBlock { Text = value, FontSize = 16, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = value.Length > 24 ? value : null });
+		if (note.Length > 0)
+			panel.Children.Add(new TextBlock { Text = note, Foreground = Theme.Brush("Dim"), FontSize = 12, TextWrapping = TextWrapping.Wrap });
+		return panel;
+	}
+
+	/// <summary>Lays figures out four to a row.</summary>
+	private static void Lay(Grid grid, List<UIElement> cells)
+	{
+		const int columns = 4;
+		grid.Children.Clear();
+		grid.RowDefinitions.Clear();
+		if (grid.ColumnDefinitions.Count == 0)
+		{
+			for (int i = 0; i < columns; i++)
+				grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		}
+
+		for (int i = 0; i < cells.Count; i++)
+		{
+			if (i % columns == 0)
+				grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+			Grid.SetRow(cells[i], i / columns);
+			Grid.SetColumn(cells[i], i % columns);
+			grid.Children.Add(cells[i]);
+		}
+	}
+
+	private static string Count(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
+	private static string Ordinal(int n) => n + ((n % 100) is >= 11 and <= 13 ? "th" : (n % 10) switch { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" });
+
+	/// <summary>A length of time in the two largest units that matter: 31h 12m, 21m 40s, or 42s.</summary>
+	private static string Duration(double seconds)
+	{
+		TimeSpan span = TimeSpan.FromSeconds(Math.Round(seconds));
+		return span.TotalHours >= 1 ? $"{(int)span.TotalHours:N0}h {span.Minutes}m"
+			: span.TotalMinutes >= 1 ? $"{span.Minutes}m {span.Seconds}s"
+			: $"{span.Seconds}s";
 	}
 
 	/// <summary>

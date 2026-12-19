@@ -10,7 +10,20 @@ using System.Threading.Tasks;
 namespace DevilsAdvocate;
 
 /// <summary>A player's best run as the leaderboard lists it.</summary>
-public sealed record LeaderboardEntry(int Rank, int PlayerId, string Name, double Time, int Gems, int Kills = 0, int DaggersFired = 0, int DaggersHit = 0);
+public sealed record LeaderboardEntry(int Rank, int PlayerId, string Name, double Time, int Gems, int Kills = 0, int DaggersFired = 0, int DaggersHit = 0, int DeathType = -1, LifetimeTotals? Lifetime = null);
+
+/// <summary>What a player has done across every run they ever submitted, as the leaderboard counts it.</summary>
+public sealed class LifetimeTotals
+{
+	/// <summary>Runs ended. Every run ends in a death, so this is also the number of runs.</summary>
+	public long Deaths { get; set; }
+	public long Kills { get; set; }
+	public long DaggersFired { get; set; }
+	public long DaggersHit { get; set; }
+	public long Gems { get; set; }
+	/// <summary>Time alive, in seconds, added up over every run.</summary>
+	public double Seconds { get; set; }
+}
 
 /// <summary>
 /// The game's public leaderboard: look up a rank or a player, and download a player's replay.
@@ -143,9 +156,18 @@ public static class Leaderboard
 		int daggersFired = br.ReadInt32();
 		int daggersHit = br.ReadInt32();
 		int gems = br.ReadInt32();
-		br.ReadInt32(); // death type
-		br.ReadBytes(48); // lifetime totals
-		return new LeaderboardEntry(rank, playerId, name, time, gems, kills, daggersFired, daggersHit);
+		int deathType = br.ReadInt32();
+		// Six lifetime totals, eight bytes each. Time is in the same ten-thousandths of a second as a run's time.
+		LifetimeTotals lifetime = new()
+		{
+			Deaths = (long)br.ReadUInt64(),
+			Kills = (long)br.ReadUInt64(),
+			DaggersFired = (long)br.ReadUInt64(),
+			Seconds = br.ReadUInt64() / 10000.0,
+			Gems = (long)br.ReadUInt64(),
+			DaggersHit = (long)br.ReadUInt64(),
+		};
+		return new LeaderboardEntry(rank, playerId, name, time, gems, kills, daggersFired, daggersHit, deathType, lifetime);
 	}
 
 	private static async Task<byte[]> PostAsync(string url, string key, string value)

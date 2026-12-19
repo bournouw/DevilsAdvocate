@@ -23,6 +23,8 @@ public sealed class ReplayData
 	public int HeaderDaggersFired { get; set; } = -1;
 	public int HeaderDaggersHit { get; set; } = -1;
 	public int HeaderPlayerId { get; set; } = -1;
+	/// <summary>The game's number for how the run ended, from a saved replay's header. -1 when the replay doesn't say.</summary>
+	public int HeaderDeathType { get; set; } = -1;
 	public int TickCount { get; init; }
 	/// <summary>Timer value at each gem collection, in order.</summary>
 	public IReadOnlyList<float> GemTimes { get; init; } = [];
@@ -79,7 +81,7 @@ public static class ReplayParser
 		float time = br.ReadSingle();
 		float startTime = br.ReadSingle();
 		int daggersFired = br.ReadInt32();
-		br.ReadInt32();   // death type
+		int deathType = br.ReadInt32();
 		int gems = br.ReadInt32();
 		int daggersHit = br.ReadInt32();
 		int kills = br.ReadInt32();
@@ -94,6 +96,7 @@ public static class ReplayParser
 		replay.HeaderDaggersFired = daggersFired;
 		replay.HeaderDaggersHit = daggersHit;
 		replay.HeaderPlayerId = playerId;
+		replay.HeaderDeathType = deathType;
 		return replay;
 	}
 
