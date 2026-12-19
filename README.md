@@ -97,10 +97,13 @@ Every run you finish while Devil's Advocate is open is added to a log on your PC
 <img src="docs/window.png" width="900" alt="The app window: settings on the left, progress graphs on the right">
 
 - **Time survived, run by run.** One dot per run, oldest on the left, with a line for your best so far. Each time milestone is a dashed line across the graph, and the next one past your best is picked out.
-- **Gems through one run.** The picked run in red and your best run in grey, over the gem targets from the milestone list. Above the dashed line is ahead of target. Diamonds mark deadlines for a level or a gem count. Click a dot in the first graph to look at another run; hover either graph for the numbers.
+- **Where your runs end, against the spawn schedule.** Time runs left to right, every spawn is a faint line, and every death is a dot at the moment it happened. The stretch after the spawn that came before the most deaths is shaded and named, and the bars underneath rank the spawns by how many runs ended after them. Hover a line to see what spawns there.
+- **Gems through one run.** The picked run in red and your best run in grey, over the gem targets from the milestone list. Above the dashed line is ahead of target. Diamonds mark deadlines for a level or a gem count. Click a dot in either graph above it to look at another run; hover any graph for the numbers.
 - **Milestones in that run.** A table of each milestone's target, what the run did, and the difference.
 
-The graphs use whatever milestone list the overlay is using, so a list built from a replay turns them into a comparison with that run.
+The graphs use whatever milestone list the overlay is using, so a list built from a replay turns them into a comparison with that run. The spawn schedule is the one from the spawnset the game last ran.
+
+**Add leaderboard best** fetches your best run from the game's leaderboard, with its replay when the server has one, and adds it to the log. Type your name as it appears in the game; once the game has been seen with this app open, the name is filled in and looked up by your player id, so it can't be mistaken for another player with the same name. If several players share the name you typed, the app lists them with their ids and you type the id instead. The leaderboard doesn't record when a run was played, so this run is listed first, marked "from the leaderboard, date unknown".
 
 **Import saved replays** adds the runs you have saved as replays in the game (`%APPDATA%\DevilDaggers`), so the history can reach back before the log began. Replays of other players, practice starts and runs already in the log are left out.
 

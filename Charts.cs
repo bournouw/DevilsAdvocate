@@ -280,7 +280,7 @@ internal sealed class HistoryChart : Chart
 
 		RunRecord run = _runs[index];
 		string accuracy = run.DaggersFired > 0 ? $", {100.0 * run.DaggersHit / run.DaggersFired:0.0}% accuracy" : "";
-		ShowTip(p, $"Run {index + 1}, {run.Started:d MMM yyyy HH:mm}\n{Seconds(run.Time)}, {run.Gems} gems{accuracy}");
+		ShowTip(p, $"Run {index + 1}, {run.When}\n{Seconds(run.Time)}, {run.Gems} gems{accuracy}");
 	}
 
 	protected override void OnMouseLeave(MouseEventArgs e)
@@ -415,8 +415,17 @@ internal sealed class RunChart : Chart
 		StreamGeometry geometry = new();
 		using (StreamGeometryContext g = geometry.Open())
 		{
+			// A run known only by its totals has no curve to draw: just its end point.
 			int whole = Math.Min(run.GemsBySecond.Length - 1, (int)run.Time);
-			g.BeginFigure(At(0, whole >= 0 ? run.GemsBySecond[0] : 0), false, false);
+			if (whole < 0)
+			{
+				g.BeginFigure(At(run.Time, run.Gems), false, false);
+				g.LineTo(At(run.Time, run.Gems), true, true);
+				geometry.Freeze();
+				return geometry;
+			}
+
+			g.BeginFigure(At(0, run.GemsBySecond[0]), false, false);
 			for (int second = 1; second <= whole; second++)
 				g.LineTo(At(second, run.GemsBySecond[second]), true, true);
 			g.LineTo(At(run.Time, run.Gems), true, true);
@@ -509,9 +518,9 @@ internal sealed class RunChart : Chart
 
 		List<string> lines = [seconds.ToString("0", CultureInfo.InvariantCulture) + "s"];
 		int? gems = _run.GemsAt(seconds);
-		lines.Add(gems is int g ? $"This run: {g} gems" : $"This run ended at {Seconds(_run.Time)}");
+		lines.Add(Describe("This run", _run, seconds));
 		if (_best != null)
-			lines.Add(_best.GemsAt(seconds) is int b ? $"Best run: {b} gems" : $"Best run ended at {Seconds(_best.Time)}");
+			lines.Add(Describe("Best run", _best, seconds));
 		if (target != null)
 		{
 			string difference = gems is int have ? $" ({have - target.Value.Gems:+0;-0;0} for this run)" : "";
@@ -527,6 +536,11 @@ internal sealed class RunChart : Chart
 		ShowTip(p, string.Join("\n", lines));
 	}
 
+	private static string Describe(string which, RunRecord run, double seconds) =>
+		run.GemsAt(seconds) is int gems ? $"{which}: {gems} gems"
+		: seconds > run.Time ? $"{which} ended at {Seconds(run.Time)}"
+		: $"{which}: only its final {run.Gems} gems are known";
+
 	protected override void OnMouseLeave(MouseEventArgs e)
 	{
 		if (_hoverSeconds >= 0)
@@ -534,5 +548,220 @@ internal sealed class RunChart : Chart
 			_hoverSeconds = -1;
 			InvalidateVisual();
 		}
+	}
+}
+
+/// <summary>
+/// Where runs end, against the spawn schedule. Time runs left to right; every spawn is a faint line,
+/// and every death is a dot at the moment it happened, stacked where deaths fall close together.
+/// The stretch after the spawn that precedes the most deaths is shaded and named.
+/// </summary>
+internal sealed class DeathChart : Chart
+{
+	private static readonly Brush Band = Frozen(Color.FromArgb(0x26, 0xFF, 0x34, 0x20));
+	private static readonly Pen SelectedPen = new(Ink, 2);
+
+	private IReadOnlyList<RunRecord> _runs = [];
+	private IReadOnlyList<SpawnGroup> _groups = [];
+	private Point[] _dots = [];
+	private int _selected = -1;
+	private int _hover = -1;
+	private Rect _plot;
+	private double _xMax = 1;
+	private double _radius = 4;
+
+	/// <summary>Raised with the run's index when a dot is clicked.</summary>
+	public event Action<int>? RunPicked;
+
+	public void Show(IReadOnlyList<RunRecord> runs, IReadOnlyList<SpawnGroup> groups, int selected)
+	{
+		_runs = runs;
+		_groups = groups;
+		_selected = selected;
+		InvalidateVisual();
+	}
+
+	private double X(double seconds) => _plot.Left + seconds / _xMax * _plot.Width;
+
+	protected override void OnRender(DrawingContext dc)
+	{
+		dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+		if (_runs.Count == 0)
+			return;
+
+		_plot = new Rect(16, 30, Math.Max(10, ActualWidth - 44), Math.Max(10, ActualHeight - 30 - 24));
+
+		// Wide enough for the longest run and the spawn that would have come next.
+		double end = _runs.Max(r => r.Time);
+		double next = _groups.Select(g => (double)g.Time).Where(t => t > end).DefaultIfEmpty(0).First();
+		double top = Math.Max(end * 1.04, next * 1.02);
+		double step = NiceStep(top, 10);
+		_xMax = Math.Ceiling(top / step) * step;
+
+		List<SpawnGroup> shown = _groups.Where(g => g.Time <= _xMax).ToList();
+		DrawDeadliest(dc, shown);
+
+		foreach (SpawnGroup group in shown)
+		{
+			double x = Math.Round(X(group.Time)) + 0.5;
+			dc.DrawLine(GridPen, new Point(x, _plot.Top), new Point(x, _plot.Bottom));
+			dc.DrawLine(HairPen, new Point(x, _plot.Bottom - 5), new Point(x, _plot.Bottom));
+		}
+
+		dc.DrawLine(AxisPen, new Point(_plot.Left, Math.Round(_plot.Bottom) + 0.5), new Point(_plot.Right, Math.Round(_plot.Bottom) + 0.5));
+		for (double tick = 0; tick <= _xMax + 0.001; tick += step)
+		{
+			FormattedText text = Label(tick.ToString("0", CultureInfo.InvariantCulture) + "s", Secondary);
+			dc.DrawText(text, new Point(X(tick) - text.Width / 2, _plot.Bottom + 6));
+		}
+
+		Place();
+		for (int i = 0; i < _dots.Length; i++)
+			Dot(dc, Accent, _dots[i], _radius);
+		if (_hover >= 0 && _hover < _dots.Length && _hover != _selected)
+			dc.DrawEllipse(null, HairPen, _dots[_hover], _radius + 4, _radius + 4);
+		if (_selected >= 0 && _selected < _dots.Length)
+			dc.DrawEllipse(null, SelectedPen, _dots[_selected], _radius + 4, _radius + 4);
+	}
+
+	/// <summary>Shades the stretch after the spawn that came before the most deaths, and names it.</summary>
+	private void DrawDeadliest(DrawingContext dc, List<SpawnGroup> shown)
+	{
+		if (shown.Count == 0)
+		{
+			FormattedText none = Label("Spawn times will be drawn once Devil Daggers has been found with this app open.", Secondary);
+			dc.DrawText(none, new Point(_plot.Left, 8));
+			return;
+		}
+
+		int[] deaths = new int[_groups.Count];
+		foreach (RunRecord run in _runs)
+		{
+			int index = SpawnSchedule.LastBefore(_groups, run.Time);
+			if (index >= 0)
+				deaths[index]++;
+		}
+
+		int worst = Array.IndexOf(deaths, deaths.Max());
+		if (worst < 0 || worst >= shown.Count || deaths[worst] < 2)
+		{
+			FormattedText even = Label("No spawn stands out yet: no two runs ended after the same one.", Secondary);
+			dc.DrawText(even, new Point(_plot.Left, 8));
+			return;
+		}
+
+		SpawnGroup group = _groups[worst];
+		double left = X(group.Time);
+		double right = worst + 1 < _groups.Count ? Math.Min(_plot.Right, X(_groups[worst + 1].Time)) : _plot.Right;
+		dc.DrawRectangle(Band, null, new Rect(left, _plot.Top, Math.Max(2, right - left), _plot.Height));
+
+		FormattedText text = Label($"Most deaths: after {group.Time:0}s {SpawnSchedule.Describe(group)} ({deaths[worst]} of {_runs.Count})", Ink, bold: true);
+		text.MaxTextWidth = Math.Max(40, _plot.Width);
+		text.MaxLineCount = 1;
+		text.Trimming = TextTrimming.CharacterEllipsis;
+		dc.DrawText(text, new Point(Math.Clamp(left, _plot.Left, Math.Max(_plot.Left, _plot.Right - text.Width)), 8));
+	}
+
+	/// <summary>
+	/// Puts each death at its own time and stacks it above earlier deaths it would otherwise cover.
+	/// Dots shrink, and then the stacks squeeze, if that's what it takes to fit the tallest stack.
+	/// </summary>
+	private void Place()
+	{
+		int[] order = Enumerable.Range(0, _runs.Count).OrderBy(i => _runs[i].Time).ToArray();
+		int[] level = new int[_runs.Count];
+		int levels = 1;
+		foreach (double radius in new[] { 4.0, 3.0, 2.0 })
+		{
+			_radius = radius;
+			List<double> lastX = [];
+			foreach (int i in order)
+			{
+				double x = X(_runs[i].Time);
+				int free = lastX.FindIndex(taken => x - taken >= 2 * radius + 1);
+				if (free < 0)
+				{
+					free = lastX.Count;
+					lastX.Add(x);
+				}
+				else
+				{
+					lastX[free] = x;
+				}
+
+				level[i] = free;
+			}
+
+			levels = lastX.Count;
+			if (levels * (2 * radius + 1) + 3 <= _plot.Height)
+				break;
+		}
+
+		double rise = Math.Min(2 * _radius + 1, (_plot.Height - 2 * _radius - 3) / Math.Max(1, levels - 1));
+		_dots = new Point[_runs.Count];
+		for (int i = 0; i < _runs.Count; i++)
+			_dots[i] = new Point(X(_runs[i].Time), _plot.Bottom - _radius - 3 - level[i] * rise);
+	}
+
+	private int DotAt(Point p)
+	{
+		int nearest = -1;
+		double best = 12 * 12;
+		for (int i = 0; i < _dots.Length; i++)
+		{
+			double distance = (_dots[i] - p).LengthSquared;
+			if (distance < best)
+			{
+				best = distance;
+				nearest = i;
+			}
+		}
+
+		return nearest;
+	}
+
+	protected override void OnMouseMove(MouseEventArgs e)
+	{
+		Point p = e.GetPosition(this);
+		int index = DotAt(p);
+		if (index != _hover)
+		{
+			_hover = index;
+			InvalidateVisual();
+		}
+
+		Cursor = index >= 0 ? Cursors.Hand : null;
+		if (index >= 0)
+		{
+			RunRecord run = _runs[index];
+			int before = SpawnSchedule.LastBefore(_groups, run.Time);
+			string after = before >= 0
+				? $"\n{Seconds(run.Time - _groups[before].Time)} after {SpawnSchedule.Describe(_groups[before])} spawned at {_groups[before].Time:0}s"
+				: "";
+			ShowTip(p, $"Run {index + 1}, {run.When}\nDied at {Seconds(run.Time)} with {run.Gems} gems{after}");
+			return;
+		}
+
+		// Away from the dots, name the spawn line under the pointer.
+		SpawnGroup? near = p.Y >= _plot.Top && p.Y <= _plot.Bottom + 8
+			? _groups.Where(g => g.Time <= _xMax && Math.Abs(X(g.Time) - p.X) <= 4).OrderBy(g => Math.Abs(X(g.Time) - p.X)).FirstOrDefault()
+			: null;
+		ShowTip(p, near != null ? $"{near.Time:0}s: {SpawnSchedule.Describe(near)}" : null);
+	}
+
+	protected override void OnMouseLeave(MouseEventArgs e)
+	{
+		if (_hover >= 0)
+		{
+			_hover = -1;
+			InvalidateVisual();
+		}
+	}
+
+	protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+	{
+		int index = DotAt(e.GetPosition(this));
+		if (index >= 0)
+			RunPicked?.Invoke(index);
 	}
 }

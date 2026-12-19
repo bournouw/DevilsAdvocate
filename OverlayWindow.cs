@@ -14,8 +14,6 @@ using System.Windows.Threading;
 
 namespace DevilsAdvocate;
 
-public sealed record SpawnGroup(float Time, int Wave, IReadOnlyList<(Enemy Enemy, int Count)> Enemies);
-
 /// <summary>
 /// The in-game panel: a speedrun-timer style column with milestone splits, the run timer,
 /// upcoming spawns and accuracy. Click-through and never takes focus.
@@ -378,6 +376,7 @@ public sealed class OverlayWindow : Window
 			return;
 		}
 
+		PlayerIdentity.Seen(_memory.PlayerId, _memory.PlayerName);
 		RunRecorder.Shared.Update(stats);
 		Present(stats);
 	}
@@ -494,10 +493,12 @@ public sealed class OverlayWindow : Window
 
 		try
 		{
-			Spawnset spawnset = Spawnset.Parse(File.ReadAllBytes(_loadedPath));
-			_groups = Group(spawnset.BuildSchedule());
+			byte[] bytes = File.ReadAllBytes(_loadedPath);
+			Spawnset spawnset = Spawnset.Parse(bytes);
+			_groups = SpawnSchedule.Group(spawnset.BuildSchedule());
 			_groupTimes = _groups.Select(g => g.Time).ToArray();
 			_timerStart = spawnset.SpawnVersion >= 6 ? spawnset.TimerStart : 0f;
+			SpawnSchedule.Use(bytes, _groups);
 		}
 		catch
 		{
@@ -537,28 +538,6 @@ public sealed class OverlayWindow : Window
 		}
 
 		return existing.FirstOrDefault();
-	}
-
-	private static List<SpawnGroup> Group(List<ScheduledSpawn> schedule)
-	{
-		List<SpawnGroup> groups = [];
-		int i = 0;
-		while (i < schedule.Count)
-		{
-			float t = schedule[i].Time;
-			int wave = schedule[i].Wave;
-			List<Enemy> enemies = [];
-			while (i < schedule.Count && schedule[i].Time - t < 0.05f)
-			{
-				enemies.Add(schedule[i].Enemy);
-				i++;
-			}
-
-			List<(Enemy, int)> counted = enemies.GroupBy(e => e).Select(g => (g.Key, g.Count())).ToList();
-			groups.Add(new SpawnGroup(t, wave, counted));
-		}
-
-		return groups;
 	}
 
 	/// <summary>

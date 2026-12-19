@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -24,6 +25,8 @@ public sealed class ProgressView : ContentControl
 
 	private readonly UniformGrid _tiles = new() { Rows = 1, Margin = new Thickness(0, 0, 0, 10) };
 	private readonly HistoryChart _history = new() { Height = 250, Margin = new Thickness(6) };
+	private readonly DeathChart _deaths = new() { Height = 170, Margin = new Thickness(6, 6, 6, 0) };
+	private readonly Grid _deadliest = new() { Margin = new Thickness(8, 4, 8, 8) };
 	private readonly RunChart _runChart = new() { Height = 290, Margin = new Thickness(6) };
 	private readonly TextBlock _runCaption = new() { Foreground = Theme.Brush("Dim"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 6, 8, 0) };
 	private readonly Grid _table = new() { Margin = new Thickness(8, 6, 8, 8) };
@@ -37,7 +40,9 @@ public sealed class ProgressView : ContentControl
 		Margin = new Thickness(4, 30, 4, 30),
 		HorizontalAlignment = HorizontalAlignment.Center,
 	};
-	private readonly TextBlock _status = new() { Foreground = Theme.Brush("Dim"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+	private readonly TextBlock _status = new() { Foreground = Theme.Brush("Dim"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+	private readonly TextBox _playerName = new() { Width = 150, VerticalContentAlignment = VerticalAlignment.Center, MaxLength = 16 };
+	private readonly Button _addBest = new() { Content = "Add leaderboard best", Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(8, 0, 0, 0) };
 
 	/// <param name="milestones">The milestone list to draw over the graphs.</param>
 	/// <param name="runs">Runs to show. Null reads the log and keeps up with it as runs are added.</param>
@@ -49,14 +54,16 @@ public sealed class ProgressView : ContentControl
 		_selected = _runs.Count - 1;
 		Focusable = false;
 
-		_history.RunPicked += index =>
-		{
-			_selected = index;
-			Refresh();
-		};
+		SpawnSchedule.LoadCached();
+		_history.RunPicked += Pick;
+		_deaths.RunPicked += Pick;
 
 		_charts.Children.Add(_tiles);
 		_charts.Children.Add(Group("Time survived, run by run (seconds)", _history));
+		StackPanel deaths = new();
+		deaths.Children.Add(_deaths);
+		deaths.Children.Add(_deadliest);
+		_charts.Children.Add(Group("Where your runs end, against the spawn schedule", deaths));
 		StackPanel run = new();
 		run.Children.Add(_runCaption);
 		run.Children.Add(_runChart);
@@ -79,12 +86,30 @@ public sealed class ProgressView : ContentControl
 		folder.Click += (_, _) => OpenFolder();
 		_status.Text = @"Runs are logged on this PC only, in %LOCALAPPDATA%\DevilsAdvocate\runs.jsonl";
 
-		DockPanel footer = new() { Margin = new Thickness(12, 8, 12, 12) };
+		// The player's best run on the game's leaderboard, looked up by name. The name the game last reported is filled in.
+		_playerName.Text = PlayerIdentity.Name;
+		_playerName.ToolTip = "Your name in the game, or your player id";
+		PlayerIdentity.Changed += () => Dispatcher.BeginInvoke(() =>
+		{
+			if (string.IsNullOrWhiteSpace(_playerName.Text))
+				_playerName.Text = PlayerIdentity.Name;
+		});
+		_addBest.Click += (_, _) => _ = AddLeaderboardBestAsync();
+
+		DockPanel buttons = new();
 		DockPanel.SetDock(folder, Dock.Right);
 		DockPanel.SetDock(import, Dock.Right);
-		footer.Children.Add(folder);
-		footer.Children.Add(import);
+		buttons.Children.Add(folder);
+		buttons.Children.Add(import);
+		StackPanel best = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
+		best.Children.Add(new TextBlock { Text = "Player name", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+		best.Children.Add(_playerName);
+		best.Children.Add(_addBest);
+		buttons.Children.Add(best);
+
+		StackPanel footer = new() { Margin = new Thickness(12, 8, 12, 12) };
 		footer.Children.Add(_status);
+		footer.Children.Add(buttons);
 
 		DockPanel root = new();
 		DockPanel.SetDock(footer, Dock.Bottom);
@@ -95,7 +120,61 @@ public sealed class ProgressView : ContentControl
 		// The view lasts as long as the app does, so it never needs to stop listening.
 		if (_live)
 			RunLog.Changed += OnLogChanged;
+		SpawnSchedule.Changed += () => Dispatcher.BeginInvoke(Refresh);
 
+		Refresh();
+	}
+
+	/// <summary>
+	/// Fetches the named player's best run from the game's leaderboard, with its replay when the server
+	/// has one, and adds it to the log.
+	/// </summary>
+	private async Task AddLeaderboardBestAsync()
+	{
+		string text = _playerName.Text.Trim();
+		if (text.Length == 0)
+		{
+			_status.Text = "Type your name as it appears in the game, then press Add leaderboard best.";
+			return;
+		}
+
+		_addBest.IsEnabled = false;
+		try
+		{
+			_status.Text = $"Looking up {text} on the leaderboard…";
+			// The name the game reported is looked up by its id, which can't be confused with another player's.
+			int? known = PlayerIdentity.Id > 0 && text.Equals(PlayerIdentity.Name, StringComparison.OrdinalIgnoreCase) ? PlayerIdentity.Id : null;
+			LeaderboardEntry entry = await Leaderboard.FindPlayerAsync(text, known);
+
+			ReplayData? replay = null;
+			try
+			{
+				_status.Text = $"Downloading {entry.Name}'s replay…";
+				byte[] bytes = await Leaderboard.DownloadReplayAsync(entry.PlayerId);
+				replay = await Task.Run(() => ReplayParser.Parse(bytes));
+			}
+			catch (Exception ex) when (ex is System.IO.InvalidDataException or System.IO.EndOfStreamException)
+			{
+				// No replay on the server, or not one this app can read: the totals are still worth having.
+			}
+
+			_status.Text = RunLog.AddLeaderboardBest(entry, replay);
+			if (_live)
+				Reload();
+		}
+		catch (Exception ex) when (ex is System.IO.InvalidDataException or System.Net.Http.HttpRequestException or TaskCanceledException or System.IO.IOException)
+		{
+			_status.Text = ex is System.IO.InvalidDataException ? ex.Message : "The leaderboard couldn't be reached: " + ex.Message;
+		}
+		finally
+		{
+			_addBest.IsEnabled = true;
+		}
+	}
+
+	private void Pick(int index)
+	{
+		_selected = index;
 		Refresh();
 	}
 
@@ -149,19 +228,83 @@ public sealed class ProgressView : ContentControl
 
 		FillTiles(best);
 		_history.Show(_runs, _milestones, _selected);
+		_deaths.Show(_runs, SpawnSchedule.Current, _selected);
+		FillDeadliest();
 		_runChart.Show(run, best, _milestones);
-		_runCaption.Text = $"Run {_selected + 1} of {_runs.Count}, {run.Started:d MMM yyyy HH:mm}"
+		_runCaption.Text = $"Run {_selected + 1} of {_runs.Count}, {run.When}"
 			+ (ReferenceEquals(run, best) ? ", your best." : ".")
-			+ " Click a dot in the graph above to look at another run.";
+			+ " Click a dot in either graph above to look at another run.";
 		FillTable(run);
+	}
+
+	/// <summary>
+	/// The count behind the deaths graph: the spawns that most often were the last thing to arrive
+	/// before a run ended, as ranked bars.
+	/// </summary>
+	private void FillDeadliest()
+	{
+		_deadliest.Children.Clear();
+		_deadliest.RowDefinitions.Clear();
+		_deadliest.ColumnDefinitions.Clear();
+
+		IReadOnlyList<SpawnGroup> groups = SpawnSchedule.Current;
+		List<(SpawnGroup Group, int Deaths)> ranked = _runs
+			.Select(r => SpawnSchedule.LastBefore(groups, r.Time))
+			.Where(index => index >= 0)
+			.GroupBy(index => index)
+			.Select(g => (groups[g.Key], g.Count()))
+			.OrderByDescending(x => x.Item2)
+			.ThenBy(x => x.Item1.Time)
+			.Take(5)
+			.ToList();
+		if (ranked.Count == 0)
+			return;
+
+		_deadliest.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+		_deadliest.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) });
+		_deadliest.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+		Brush dim = Theme.Brush("Dim");
+		_deadliest.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		TextBlock heading = new() { Text = "Last spawn before the run ended", Foreground = dim, FontSize = 12, Margin = new Thickness(0, 0, 0, 3) };
+		_deadliest.Children.Add(heading);
+		TextBlock unit = new() { Text = "Runs", Foreground = dim, FontSize = 12, TextAlignment = TextAlignment.Right, Margin = new Thickness(0, 0, 0, 3) };
+		Grid.SetColumn(unit, 2);
+		_deadliest.Children.Add(unit);
+
+		int most = ranked[0].Deaths;
+		foreach ((SpawnGroup group, int count) in ranked)
+		{
+			int row = _deadliest.RowDefinitions.Count;
+			_deadliest.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+			string when = group.Wave > 0 ? $"{group.Time:0}s (loop {group.Wave})" : $"{group.Time:0}s";
+			TextBlock name = new() { Text = $"{when} {SpawnSchedule.Describe(group)}", TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 12, 3) };
+			Grid.SetRow(name, row);
+			_deadliest.Children.Add(name);
+
+			// A thin bar from a shared baseline, as long as this spawn's share of the worst one.
+			Grid track = new() { VerticalAlignment = VerticalAlignment.Center };
+			track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(count, GridUnitType.Star) });
+			track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(most - count, GridUnitType.Star) });
+			track.Children.Add(new Border { Height = 8, Background = Theme.Brush("Hot"), CornerRadius = new CornerRadius(0, 4, 4, 0) });
+			Grid.SetRow(track, row);
+			Grid.SetColumn(track, 1);
+			_deadliest.Children.Add(track);
+
+			TextBlock number = new() { Text = count.ToString(CultureInfo.InvariantCulture), TextAlignment = TextAlignment.Right, MinWidth = 34, Margin = new Thickness(10, 3, 0, 3) };
+			Grid.SetRow(number, row);
+			Grid.SetColumn(number, 2);
+			_deadliest.Children.Add(number);
+		}
 	}
 
 	private void FillTiles(RunRecord best)
 	{
 		RunRecord last = _runs[^1];
 		_tiles.Children.Clear();
-		_tiles.Children.Add(Tile("Runs logged", _runs.Count.ToString("N0", CultureInfo.InvariantCulture), $"since {_runs[0].Started:d MMM yyyy}"));
-		_tiles.Children.Add(Tile("Best run", Seconds(best.Time), $"{best.Gems} gems, {best.Started:d MMM yyyy}"));
+		_tiles.Children.Add(Tile("Runs logged", _runs.Count.ToString("N0", CultureInfo.InvariantCulture), _runs.FirstOrDefault(r => r.FromLeaderboard != true) is RunRecord first ? $"since {first.Started:d MMM yyyy}" : "from the leaderboard"));
+		_tiles.Children.Add(Tile("Best run", Seconds(best.Time), $"{best.Gems} gems, {(best.FromLeaderboard == true ? "from the leaderboard" : best.Started.ToString("d MMM yyyy"))}"));
 		_tiles.Children.Add(Tile("Latest run", Seconds(last.Time), ReferenceEquals(last, best) ? "your best so far" : $"{Seconds(best.Time - last.Time)} short of your best"));
 
 		Milestone? next = _milestones.Where(m => m.Kind == MilestoneKind.Time && m.Value > best.Time).OrderBy(m => m.Value).FirstOrDefault();

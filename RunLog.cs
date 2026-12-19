@@ -28,6 +28,15 @@ public sealed class RunRecord
 	public int[]? KillsByType { get; set; }
 	/// <summary>The game's hash of the spawnset the run was played on.</summary>
 	public string? Spawnset { get; set; }
+	/// <summary>
+	/// True for the player's best run as fetched from the leaderboard. The leaderboard doesn't say when a run
+	/// was played, so <see cref="Started"/> is then only when it was fetched, and the run is listed first.
+	/// </summary>
+	public bool? FromLeaderboard { get; set; }
+
+	/// <summary>When the run was played, as words.</summary>
+	[JsonIgnore]
+	public string When => FromLeaderboard == true ? "from the leaderboard, date unknown" : Started.ToString("d MMM yyyy HH:mm");
 
 	/// <summary>Gems held at a point in the run, or null if the run had ended by then.</summary>
 	public int? GemsAt(double seconds)
@@ -35,7 +44,7 @@ public sealed class RunRecord
 		if (seconds > Time || seconds < 0)
 			return null;
 		if (GemsBySecond.Length == 0)
-			return Gems;
+			return null; // only the final count is known
 		return GemsBySecond[Math.Min((int)seconds, GemsBySecond.Length - 1)];
 	}
 
@@ -112,7 +121,8 @@ public static class RunLog
 		}
 
 		// Imported replays are added after the runs that followed them, so the file isn't in date order.
-		return runs.OrderBy(r => r.Started).ToList();
+		// A leaderboard best has no date. It goes first: it wasn't logged here, so it most likely predates the log.
+		return runs.OrderBy(r => r.FromLeaderboard == true ? 0 : 1).ThenBy(r => r.Started).ToList();
 	}
 
 	/// <summary>Where the game keeps replays the player has saved.</summary>
@@ -172,7 +182,7 @@ public static class RunLog
 				continue;
 			}
 
-			RunRecord run = FromReplay(replay, saved);
+			RunRecord run = FromReplay(replay, replay.HeaderTime, saved.AddSeconds(-replay.HeaderTime));
 			if (existing.Any(r => Math.Abs(r.Time - run.Time) < 0.02 && r.Gems == run.Gems))
 			{
 				known++;
@@ -213,14 +223,56 @@ public static class RunLog
 		return $"Imported {added} saved replay{(added == 1 ? "" : "s")}." + (skipped.Count > 0 ? " Left out: " + string.Join(", ", skipped) + "." : "");
 	}
 
-	private static RunRecord FromReplay(ReplayData replay, DateTime saved)
+	/// <summary>
+	/// The player's best run from the leaderboard as a log entry. With the replay it carries the gems for every
+	/// second; without one (the server keeps none for older scores, or holds a different run) only the totals.
+	/// </summary>
+	public static RunRecord FromLeaderboard(LeaderboardEntry entry, ReplayData? replay)
 	{
-		double time = replay.HeaderTime;
+		// The stored replay must be the run on the board, from a standard start.
+		bool usable = replay != null && replay.StartTime <= 0.01f && Math.Abs(replay.EndTime - entry.Time) <= 2 && Math.Abs(replay.GemTimes.Count - entry.Gems) <= 2;
+		RunRecord run = usable
+			? FromReplay(replay!, entry.Time, DateTime.Now)
+			: new RunRecord { Started = DateTime.Now, Time = Math.Round(entry.Time, 4) };
+		run.Started = new DateTime(run.Started.Ticks - run.Started.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Local);
+		run.Gems = entry.Gems;
+		run.Kills = entry.Kills;
+		run.DaggersFired = entry.DaggersFired;
+		run.DaggersHit = entry.DaggersHit;
+		run.FromLeaderboard = true;
+		return run;
+	}
+
+	/// <summary>Adds a leaderboard best to the log unless that run is already there. Says what happened.</summary>
+	public static string AddLeaderboardBest(LeaderboardEntry entry, ReplayData? replay)
+	{
+		string what = $"{entry.Name}'s leaderboard best, {entry.Time.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}s at rank {entry.Rank}";
+		if (Load().Any(r => Math.Abs(r.Time - entry.Time) < 0.02 && r.Gems == entry.Gems))
+			return $"{what}, is already in the log.";
+
+		RunRecord run = FromLeaderboard(entry, replay);
+		try
+		{
+			Directory.CreateDirectory(Folder);
+			File.AppendAllText(FilePath, JsonSerializer.Serialize(run, JsonOptions) + "\n");
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			return "The run was fetched, but the log couldn't be written: " + ex.Message;
+		}
+
+		Changed?.Invoke();
+		return run.GemsBySecond.Length > 0
+			? $"Added {what}."
+			: $"Added {what}. The server has no replay of that run, so only its totals are known.";
+	}
+
+	private static RunRecord FromReplay(ReplayData replay, double time, DateTime started)
+	{
 		int[] gems = new int[(int)time + 1];
 		for (int second = 0; second < gems.Length; second++)
 			gems[second] = replay.GemsAt(second);
 
-		DateTime started = saved.AddSeconds(-time);
 		return new RunRecord
 		{
 			Started = new DateTime(started.Ticks - started.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Local),

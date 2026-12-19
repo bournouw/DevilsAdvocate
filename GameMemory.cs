@@ -88,6 +88,9 @@ public sealed class GameMemory : IDisposable
 	public string GameDirectory { get; private set; } = "";
 	public bool HasExited => _process.HasExited;
 	public string? LocateMethod { get; private set; }
+	/// <summary>The signed-in player's leaderboard id and name, as the game last reported them. 0 and empty until read.</summary>
+	public int PlayerId { get; private set; }
+	public string PlayerName { get; private set; } = "";
 
 	/// <summary>The game's main window, or zero if it has none yet.</summary>
 	public IntPtr FindMainWindow()
@@ -167,6 +170,15 @@ public sealed class GameMemory : IDisposable
 
 		if (!_buffer.AsSpan(0, Marker.Length).SequenceEqual(Marker))
 			return false; // block moved or game is shutting down
+
+		// Who is playing: the id at 16 and a 32-byte name at 20. The name is only decoded when the id changes.
+		int playerId = BitConverter.ToInt32(_buffer, 16);
+		if (playerId != PlayerId)
+		{
+			PlayerId = playerId;
+			int length = _buffer.AsSpan(20, 32).IndexOf((byte)0);
+			PlayerName = Encoding.UTF8.GetString(_buffer, 20, length < 0 ? 32 : length).Trim();
+		}
 
 		// 17 per-enemy kill counts, two bytes each, starting at 134.
 		int[] killsByType = new int[17];
