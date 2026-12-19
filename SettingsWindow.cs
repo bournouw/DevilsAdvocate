@@ -23,6 +23,7 @@ public sealed class SettingsWindow : Window
 	private OverlayWindow _overlay;
 	private string? _referenceName;
 	private bool _placed;
+	private ProgressWindow? _progress;
 	private readonly ObservableCollection<Milestone> _rows = [];
 
 	private readonly ComboBox _side = new() { Width = 120 };
@@ -39,11 +40,13 @@ public sealed class SettingsWindow : Window
 	private readonly CheckBox _showTimer = Check("Show the run timer");
 	private readonly CheckBox _showSpawns = Check("Show upcoming spawns");
 	private readonly CheckBox _cue = Check("Pulse before a spawn and flash when it happens");
+	private readonly CheckBox _borderCue = Check("Also flash a red border around the whole game window");
+	private readonly TextBox _borderThickness = Number();
 	private readonly CheckBox _accuracy = Check("Show accuracy");
 	private readonly CheckBox _replays = Check("Also show the overlay while watching replays");
 	private readonly CheckBox _keepRows = Check("Keep my rows and only fill in their reference values");
 	private readonly DataGrid _grid = new();
-	private readonly TextBlock _referenceLabel = new() { Margin = new Thickness(0, 0, 0, 6) };
+	private readonly TextBlock _referenceLabel = new() { Margin = new Thickness(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap };
 	private readonly TextBlock _statusText = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
 	private readonly List<Button> _buildButtons = [];
 
@@ -52,6 +55,7 @@ public sealed class SettingsWindow : Window
 		_config = config;
 
 		Title = "Devil's Advocate";
+		Theme.Apply(this);
 		MinWidth = 560;
 		MinHeight = 420;
 		// Starts on the taskbar, out of the way; click the taskbar button to open it.
@@ -96,6 +100,22 @@ public sealed class SettingsWindow : Window
 		Top = work.Top + (work.Height - Height) / 2;
 	}
 
+	/// <summary>Opens the graphs of logged runs, drawn against the milestone list the overlay is using.</summary>
+	private void ShowProgress()
+	{
+		if (_progress != null)
+		{
+			if (_progress.WindowState == WindowState.Minimized)
+				_progress.WindowState = WindowState.Normal;
+			_progress.Activate();
+			return;
+		}
+
+		_progress = new ProgressWindow(_config.Milestones ?? MilestoneBuilder.Defaults()) { Owner = this };
+		_progress.Closed += (_, _) => _progress = null;
+		_progress.Show();
+	}
+
 	private static TextBox Number() => new() { Width = 70, VerticalContentAlignment = VerticalAlignment.Center };
 
 	private static CheckBox Check(string text) => new() { Content = text, Margin = new Thickness(0, 4, 0, 4) };
@@ -130,8 +150,16 @@ public sealed class SettingsWindow : Window
 		AddRow(spawns, "Warning starts", _warn, "seconds before a spawn");
 		StackPanel spawnPanel = new();
 		spawnPanel.Children.Add(spawns);
-		_cue.Margin = new Thickness(6, 0, 6, 6);
+		_cue.Margin = new Thickness(6, 0, 6, 4);
 		spawnPanel.Children.Add(_cue);
+		_borderCue.Margin = new Thickness(6, 0, 6, 0);
+		spawnPanel.Children.Add(_borderCue);
+		Grid border = Form();
+		AddRow(border, "Border thickness", _borderThickness, "pixels");
+		spawnPanel.Children.Add(border);
+		// The border is part of the cue, so it can't be on without it.
+		_cue.Checked += (_, _) => _borderCue.IsEnabled = true;
+		_cue.Unchecked += (_, _) => _borderCue.IsEnabled = false;
 		sections.Children.Add(Group("Spawns", spawnPanel));
 
 		sections.Children.Add(Group("Milestones", BuildMilestones()));
@@ -140,7 +168,7 @@ public sealed class SettingsWindow : Window
 		{
 			Text = "Hotkeys: Ctrl+Shift+F9 shows or hides the overlay, Ctrl+Shift+F10 quits, Ctrl+Shift+F11 makes a windowed game borderless fullscreen. Closing this window quits too.",
 			TextWrapping = TextWrapping.Wrap,
-			Foreground = Brushes.DimGray,
+			Foreground = Theme.Brush("Dim"),
 			Margin = new Thickness(2, 8, 2, 0),
 		});
 
@@ -149,11 +177,16 @@ public sealed class SettingsWindow : Window
 		Button quit = new() { Content = "Quit", Padding = new Thickness(16, 5, 16, 5), Margin = new Thickness(8, 0, 0, 0) };
 		quit.Click += (_, _) => Close();
 
+		Button progress = new() { Content = "Progress graph", Padding = new Thickness(16, 5, 16, 5), Margin = new Thickness(8, 0, 0, 0) };
+		progress.Click += (_, _) => ShowProgress();
+
 		DockPanel footer = new() { Margin = new Thickness(12, 8, 12, 12) };
 		DockPanel.SetDock(quit, Dock.Right);
 		DockPanel.SetDock(apply, Dock.Right);
+		DockPanel.SetDock(progress, Dock.Right);
 		footer.Children.Add(quit);
 		footer.Children.Add(apply);
+		footer.Children.Add(progress);
 		footer.Children.Add(_statusText);
 
 		DockPanel root = new();
@@ -178,18 +211,22 @@ public sealed class SettingsWindow : Window
 			Header = "Type",
 			ItemsSource = Enum.GetValues(typeof(MilestoneKind)),
 			SelectedItemBinding = new Binding(nameof(Milestone.Kind)),
+			ElementStyle = Theme.Style("GridComboText"),
+			EditingElementStyle = Theme.Style("GridComboEdit"),
 			Width = 80,
 		});
-		_grid.Columns.Add(new DataGridTextColumn { Header = "Target", Binding = new Binding(nameof(Milestone.Value)), Width = 70 });
+		_grid.Columns.Add(new DataGridTextColumn { Header = "Target", Binding = new Binding(nameof(Milestone.Value)), Width = 70, EditingElementStyle = Theme.Style("GridEditBox") });
 		_grid.Columns.Add(new DataGridComboBoxColumn
 		{
 			Header = "Kills of",
 			ItemsSource = new[] { MilestoneBuilder.AnyEnemy }.Concat(MilestoneBuilder.EnemyChoices.Keys).ToArray(),
 			SelectedItemBinding = new Binding(nameof(Milestone.EnemyChoice)),
+			ElementStyle = Theme.Style("GridComboText"),
+			EditingElementStyle = Theme.Style("GridComboEdit"),
 			Width = 100,
 		});
-		_grid.Columns.Add(new DataGridTextColumn { Header = "Label (optional)", Binding = new Binding(nameof(Milestone.Name)) { TargetNullValue = "" }, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
-		_grid.Columns.Add(new DataGridTextColumn { Header = "Reference", Binding = new Binding(nameof(Milestone.Reference)) { TargetNullValue = "" }, Width = 90 });
+		_grid.Columns.Add(new DataGridTextColumn { Header = "Label (optional)", Binding = new Binding(nameof(Milestone.Name)) { TargetNullValue = "" }, Width = new DataGridLength(1, DataGridLengthUnitType.Star), EditingElementStyle = Theme.Style("GridEditBox") });
+		_grid.Columns.Add(new DataGridTextColumn { Header = "Reference", Binding = new Binding(nameof(Milestone.Reference)) { TargetNullValue = "" }, Width = 90, EditingElementStyle = Theme.Style("GridEditBox") });
 
 		StackPanel rowButtons = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
 		rowButtons.Children.Add(SmallButton("Add", () =>
@@ -238,7 +275,7 @@ public sealed class SettingsWindow : Window
 				"Reference is the time to get there by, or for a Time row the gems to have by then; the overlay shows how far ahead or behind you are. " +
 				"Leave Reference empty to track a milestone without comparing.",
 			TextWrapping = TextWrapping.Wrap,
-			Foreground = Brushes.DimGray,
+			Foreground = Theme.Brush("Dim"),
 			Margin = new Thickness(0, 8, 0, 8),
 		});
 		panel.Children.Add(new TextBlock { Text = "Build the list from a replay", FontWeight = FontWeights.SemiBold });
@@ -269,7 +306,7 @@ public sealed class SettingsWindow : Window
 		StackPanel cell = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3) };
 		cell.Children.Add(control);
 		if (hint != null)
-			cell.Children.Add(new TextBlock { Text = hint, Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
+			cell.Children.Add(new TextBlock { Text = hint, Foreground = Theme.Brush("Dim"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
 		Grid.SetRow(cell, row);
 		Grid.SetColumn(cell, 1);
 		grid.Children.Add(cell);
@@ -298,6 +335,9 @@ public sealed class SettingsWindow : Window
 		_showTimer.IsChecked = config.ShowTimer;
 		_showSpawns.IsChecked = config.ShowSpawns;
 		_cue.IsChecked = config.SpawnCue;
+		_borderCue.IsChecked = config.BorderCue;
+		_borderCue.IsEnabled = config.SpawnCue;
+		_borderThickness.Text = Text(config.BorderCueThickness);
 		_accuracy.IsChecked = config.ShowAccuracy;
 		_replays.IsChecked = config.ShowInReplays;
 		SetRows(config.Milestones ?? MilestoneBuilder.Defaults());
@@ -358,6 +398,7 @@ public sealed class SettingsWindow : Window
 		_overlay.Close();
 		_overlay = new OverlayWindow(next);
 		_overlay.Show();
+		_progress?.SetMilestones(next.Milestones ?? MilestoneBuilder.Defaults());
 
 		try
 		{
@@ -383,7 +424,8 @@ public sealed class SettingsWindow : Window
 			!Read(_opacity, "Background opacity", 0, 1, out double opacity, ref error) ||
 			!Read(_splitRows, "Milestone rows shown", 1, 40, out double splitRows, ref error) ||
 			!Read(_lookahead, "Spawn groups listed", 1, 12, out double lookahead, ref error) ||
-			!Read(_warn, "Warning starts", 0, 30, out double warn, ref error))
+			!Read(_warn, "Warning starts", 0, 30, out double warn, ref error) ||
+			!Read(_borderThickness, "Border thickness", 2, 200, out double borderThickness, ref error))
 		{
 			return false;
 		}
@@ -427,6 +469,8 @@ public sealed class SettingsWindow : Window
 		config.ShowTimer = _showTimer.IsChecked == true;
 		config.ShowSpawns = _showSpawns.IsChecked == true;
 		config.SpawnCue = _cue.IsChecked == true;
+		config.BorderCue = _borderCue.IsChecked == true;
+		config.BorderCueThickness = borderThickness;
 		config.ShowAccuracy = _accuracy.IsChecked == true;
 		config.ShowInReplays = _replays.IsChecked == true;
 		// The built-in list unchanged isn't stored, so it keeps following the app's defaults.

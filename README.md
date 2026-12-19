@@ -9,6 +9,8 @@ A speedrun-timer style overlay for [Devil Daggers](https://devildaggers.com/). I
 - **Upcoming enemy spawns** with a countdown and a cue as each one arrives
 - **Live accuracy** for the run
 
+It also **logs every run** on your PC and graphs your progress against the milestones, so you can see how far you are from the next one.
+
 <img src="docs/countdown.gif" width="372" alt="The overlay counting down to a spawn, then a level-up split landing">
 
 It only reads the game's public stats block. Nothing is injected, hooked or written to the game.
@@ -22,6 +24,8 @@ It only reads the game's public stats block. Nothing is injected, hooked or writ
 | <img src="docs/spawn.png" width="300" alt="A spawn just happened"> | **Spawn.** The spawn section flashes when the spawn happens and the list moves up. |
 | <img src="docs/midrun.png" width="300" alt="Mid run"> | **Splits.** Each milestone you reach shows your result and the difference from the reference run: green when you're ahead, red when you're behind. The list scrolls to keep the current milestone in view. |
 | <img src="docs/dead.png" width="300" alt="After the run"> | **After the run** the panel stays up with your final splits until you go back to the menu. |
+
+The warning pulse and the spawn flash also light a **red border around the whole game window**, so you catch them without looking at the panel. It can be turned off, or made thicker, under Spawns in the settings.
 
 The overlay hides itself in menus. Text is drawn in the game's own font, read from your Devil Daggers install; the font isn't part of this repo.
 
@@ -42,30 +46,37 @@ Each milestone can have a **reference** value to compare against: a time to get 
 
 <img src="docs/roadmap-run.png" width="300" align="right" alt="The built-in list partway through a run">
 
-Out of the box the milestones are a road map to the 500-second achievement on the standard spawnset. The time marks are the spawns that shape the run, and each one shows the gems you had when it arrived. Three rows are things to have by a deadline, taken from the [Devil Daggers Achievement Guide](https://www.youtube.com/watch?v=j6WUFM0UA6o) video.
+Out of the box the milestones are a road map to the 500-second achievement on the standard spawnset. The time marks are the spawns that shape the run. Each has a **gem target**, and the overlay shows how many gems you are ahead or behind when you get there. Three more rows are things to have by a **deadline**.
 
-| Milestone | Why it's there |
-|---|---|
-| Level 2 | First hand upgrade, at 10 gems |
-| 39s Spider I | First spider, with the first Squid II |
-| 114s Centipede | First Centipede |
-| **Level 3 by 174s** | The second Centipede arrives with three spiders; with level 3 it usually dies in one pass |
-| 174s Centipede + Spiders | |
-| 229s Squid swarm | Six Squid I, then three Squid II and a Squid III |
-| 259s Gigapede trio | The hardest part of the run |
-| 274s Spider II | First Spider II; spend homing daggers on it |
-| **Level 4 by 275s** | Reached from the Gigapedes' gems, in time for the Spider II |
-| **A Gigapede dead by 304s** | At least one down before the Squid III trio |
-| 304s Squid III trio | |
-| 350s Leviathan | Not killed on this route; keep its beckoned skulls under control |
-| 412s Gigapede | The last hard wave, with spiders and squids close behind |
-| 442s Ghostpede | It eats homing daggers, so spend them before it arrives |
-| 456s Loop wave | The first end-loop wave and the last real danger |
-| 500s Devil dagger | |
+| Milestone | Target | Why it's there |
+|---|---|---|
+| Level 2 | | First hand upgrade, at 10 gems |
+| 39s Spider I | 7 gems | First spider, with the first Squid II |
+| 114s Centipede | 38 gems | First Centipede |
+| **Level 3** | by 174s | The second Centipede arrives with three spiders; with level 3 it usually dies in one pass |
+| 174s Centipede + Spiders | 86 gems | |
+| 229s Squid swarm | 136 gems | Six Squid I, then three Squid II and a Squid III |
+| 259s Gigapede trio | 151 gems | The hardest part of the run |
+| 274s Spider II | 192 gems | First Spider II; spend homing daggers on it |
+| **A Gigapede dead** | by 304s | At least one down before the Squid III trio |
+| 304s Squid III trio | 228 gems | |
+| **Level 4** | by 310s | Comes from the Gigapedes' gems |
+| 350s Leviathan | 285 gems | Not killed on this route; keep its beckoned skulls under control |
+| 412s Gigapede | 332 gems | The last hard wave, with spiders and squids close behind |
+| 442s Ghostpede | 356 gems | It eats homing daggers, so spend them before it arrives |
+| 456s Loop wave | 360 gems | The first end-loop wave and the last real danger |
+| 500s Devil dagger | 361 gems | |
 
 <br clear="right">
 
-The spawn times come from the game's own spawnset file. If you play a custom spawnset, edit the list to match.
+Where the numbers come from:
+
+- **Spawn times** are read from the game's own spawnset file.
+- **Gem targets** are the median gems held at that moment in 30 leaderboard runs that ended just past 500 seconds, measured from their replays in December 2026. Half of those runs had fewer, so being a little behind is not a lost run.
+- **Level 3 by 174s** and **a Gigapede dead by 304s** follow the [Devil Daggers Achievement Guide](https://www.youtube.com/watch?v=j6WUFM0UA6o) video. All 30 runs had level 3 by 174s.
+- **Level 4 by 310s** comes from the same 30 runs: 27 reached level 4, three quarters of those by 308s, and none before 275s.
+
+If you play a custom spawnset, edit the list to match.
 
 ### Building milestones from a replay
 
@@ -78,6 +89,22 @@ Click the taskbar button to open the settings window, then under **Milestones**:
 Press **Apply and save** to use the result. Kill counts can't be read from a replay, so Kills milestones only ever have the reference you type in.
 
 <img src="docs/settings.png" width="520" alt="The settings window">
+
+## Progress graph
+
+Every run you finish while Devil's Advocate is open is added to a log on your PC. Press **Progress graph** in the settings window to see it:
+
+<img src="docs/progress.png" width="780" alt="The progress window: run lengths over time, one run's gems against the targets, and a milestone table">
+
+- **Time survived, run by run.** One dot per run, oldest on the left, with a line for your best so far. Each time milestone is a dashed line across the graph, and the next one past your best is picked out.
+- **Gems through one run.** The picked run in red and your best run in grey, over the gem targets from the milestone list. Above the dashed line is ahead of target. Diamonds mark deadlines for a level or a gem count. Click a dot in the first graph to look at another run; hover either graph for the numbers.
+- **Milestones in that run.** A table of each milestone's target, what the run did, and the difference.
+
+The graphs use whatever milestone list the overlay is using, so a list built from a replay turns them into a comparison with that run.
+
+**Import saved replays** adds the runs you have saved as replays in the game (`%APPDATA%\DevilDaggers`), so the history can reach back before the log began. Replays of other players, practice starts and runs already in the log are left out.
+
+What is logged for each run: when it started, the final time, gems, kills, daggers fired and hit, when each hand level arrived, and the gem count at every second. Replays, runs you restart or quit without dying, runs under 10 seconds and runs the overlay joined partway through are not logged. The log is `%LOCALAPPDATA%\DevilsAdvocate\runs.jsonl`, one line per run, and never leaves your PC.
 
 ## Build and run
 
@@ -111,7 +138,7 @@ For a fullscreen look, set the game to windowed and press **Ctrl+Shift+F11**: th
 
 ## Settings
 
-Everything is in the settings window: which edge of the game the panel sits on and how far in, its width, size and opacity, which sections to show, how many milestone and spawn rows, the spawn warning, and the milestone list. **Apply and save** writes them to `overlay.json` next to the exe.
+Click the taskbar button to open the settings window. Everything is in it: which edge of the game the panel sits on and how far in, its width, size and opacity, which sections to show, how many milestone and spawn rows, the spawn warning, and the milestone list. **Apply and save** writes them to `overlay.json` next to the exe.
 
 Two settings are only in that file: `X` pins the panel at a fixed screen position instead of following the game window, and `SpawnsetPath` forces a specific spawnset file.
 

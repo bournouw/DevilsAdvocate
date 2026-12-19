@@ -18,6 +18,11 @@ public sealed class ReplayData
 	public float HeaderTime { get; init; }
 	/// <summary>Gems in the file header, or -1 when the format doesn't carry it.</summary>
 	public int HeaderGems { get; init; } = -1;
+	/// <summary>Kills, daggers fired and hit, and the player's id from the file header, or -1 when the format doesn't carry them.</summary>
+	public int HeaderKills { get; set; } = -1;
+	public int HeaderDaggersFired { get; set; } = -1;
+	public int HeaderDaggersHit { get; set; } = -1;
+	public int HeaderPlayerId { get; set; } = -1;
 	public int TickCount { get; init; }
 	/// <summary>Timer value at each gem collection, in order.</summary>
 	public IReadOnlyList<float> GemTimes { get; init; } = [];
@@ -73,18 +78,23 @@ public static class ReplayParser
 		br.ReadInt64();   // timestamp
 		float time = br.ReadSingle();
 		float startTime = br.ReadSingle();
-		br.ReadInt32();   // daggers fired
+		int daggersFired = br.ReadInt32();
 		br.ReadInt32();   // death type
 		int gems = br.ReadInt32();
-		br.ReadInt32();   // daggers hit
-		br.ReadInt32();   // kills
-		br.ReadInt32();   // player id
+		int daggersHit = br.ReadInt32();
+		int kills = br.ReadInt32();
+		int playerId = br.ReadInt32();
 		string name = Encoding.UTF8.GetString(br.ReadBytes(CheckedLength(br.ReadInt32(), 256, "username")));
 		br.ReadBytes(10); // unidentified
 		br.ReadBytes(16); // spawnset hash
 		br.ReadBytes(CheckedLength(br.ReadInt32(), 1 << 22, "spawnset"));
 		byte[] compressed = br.ReadBytes(CheckedLength(br.ReadInt32(), bytes.Length, "event data"));
-		return ReadEvents(Inflate(compressed), name, startTime, time, gems);
+		ReplayData replay = ReadEvents(Inflate(compressed), name, startTime, time, gems);
+		replay.HeaderKills = kills;
+		replay.HeaderDaggersFired = daggersFired;
+		replay.HeaderDaggersHit = daggersHit;
+		replay.HeaderPlayerId = playerId;
+		return replay;
 	}
 
 	private static ReplayData ParseLeaderboard(byte[] bytes)

@@ -55,6 +55,21 @@ public sealed class Milestone
 	/// <summary>True when a bigger measured value is the better one (gems by a time), false when smaller is better (time to reach something).</summary>
 	[JsonIgnore]
 	public bool HigherIsBetter => Kind == MilestoneKind.Time;
+
+	/// <summary>
+	/// Where this milestone's target sits on a graph of gems against time, when it has one:
+	/// the gems to hold at a time mark, or a gem count (10 and 70 for levels 2 and 3) to reach by a time.
+	/// Level 4 and kills aren't a number of gems, so they have no point.
+	/// </summary>
+	[JsonIgnore]
+	public (double Seconds, double Gems)? TargetPoint => Reference is not double reference ? null : Kind switch
+	{
+		MilestoneKind.Time => (Value, reference),
+		MilestoneKind.Gems => (reference, Value),
+		MilestoneKind.Level when Value == 2 => (reference, 10),
+		MilestoneKind.Level when Value == 3 => (reference, 70),
+		_ => null,
+	};
 }
 
 public static class MilestoneBuilder
@@ -91,30 +106,31 @@ public static class MilestoneBuilder
 
 	/// <summary>
 	/// The list used until the user builds or writes their own: a road map to 500 seconds on the standard
-	/// spawnset. The time marks are the spawns that shape the run, and each shows the gems held when it
-	/// arrives. The three with a reference are things to have by a deadline: level 3 before the second
-	/// Centipede (174s), level 4 by the first Spider II (274s), and one Gigapede dead before the Squid III
-	/// trio (304s). The deadlines follow the "Devil Daggers Achievement Guide" video:
-	/// https://www.youtube.com/watch?v=j6WUFM0UA6o
+	/// spawnset. The time marks are the spawns that shape the run. Each has a gem target: the median gems
+	/// held at that moment across 30 leaderboard runs that ended just past 500 seconds (measured from
+	/// their replays, December 2026). The other rows are things to have by a deadline. Level 3 before the
+	/// second Centipede (174s) and one Gigapede dead before the Squid III trio (304s) follow the "Devil
+	/// Daggers Achievement Guide" video, https://www.youtube.com/watch?v=j6WUFM0UA6o. Level 4 by 310s
+	/// comes from the same 30 runs: three quarters of those that reached level 4 had it by 308s.
 	/// </summary>
 	public static List<Milestone> Defaults() =>
 	[
 		new() { Kind = MilestoneKind.Level, Value = 2 },
-		Spawn(39, "Spider I"),
-		Spawn(114, "Centipede"),
+		Spawn(39, "Spider I", 7),
+		Spawn(114, "Centipede", 38),
 		new() { Kind = MilestoneKind.Level, Value = 3, Reference = 174 },
-		Spawn(174, "Centipede + Spiders"),
-		Spawn(229, "Squid swarm"),
-		Spawn(259, "Gigapede trio"),
-		Spawn(274, "Spider II"),
-		new() { Kind = MilestoneKind.Level, Value = 4, Reference = 275 },
+		Spawn(174, "Centipede + Spiders", 86),
+		Spawn(229, "Squid swarm", 136),
+		Spawn(259, "Gigapede trio", 151),
+		Spawn(274, "Spider II", 192),
 		new() { Kind = MilestoneKind.Kills, Enemy = Enemy.Gigapede, Value = 1, Name = "Gigapede dead", Reference = 304 },
-		Spawn(304, "Squid III trio"),
-		Spawn(350, "Leviathan"),
-		Spawn(412, "Gigapede"),
-		Spawn(442, "Ghostpede"),
-		Spawn(456, "Loop wave"),
-		Spawn(500, "Devil dagger"),
+		Spawn(304, "Squid III trio", 228),
+		new() { Kind = MilestoneKind.Level, Value = 4, Reference = 310 },
+		Spawn(350, "Leviathan", 285),
+		Spawn(412, "Gigapede", 332),
+		Spawn(442, "Ghostpede", 356),
+		Spawn(456, "Loop wave", 360),
+		Spawn(500, "Devil dagger", 361),
 	];
 
 	/// <summary>True when a list is the built-in one unchanged, so it needn't be stored as a custom list.</summary>
@@ -134,9 +150,9 @@ public static class MilestoneBuilder
 		return true;
 	}
 
-	/// <summary>A time mark named for what spawns then. The time leads so it survives if the label is cut short.</summary>
-	private static Milestone Spawn(double seconds, string what) =>
-		new() { Kind = MilestoneKind.Time, Value = seconds, Name = $"{seconds:0}s {what}" };
+	/// <summary>A time mark named for what spawns then, with the gems to hold by it. The time leads so it survives if the label is cut short.</summary>
+	private static Milestone Spawn(double seconds, string what, double gems) =>
+		new() { Kind = MilestoneKind.Time, Value = seconds, Name = $"{seconds:0}s {what}", Reference = gems };
 
 	/// <summary>
 	/// Builds a full list from a replay: each level-up the run reached, its gems at every dagger threshold

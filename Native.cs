@@ -123,6 +123,12 @@ internal static class Native
 	[DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
 	public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
 
+	/// <summary>DWMWA_USE_IMMERSIVE_DARK_MODE: draws a window's title bar dark.</summary>
+	public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+	[DllImport("dwmapi.dll")]
+	public static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+
 	[DllImport("user32.dll", SetLastError = true)]
 	public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
 

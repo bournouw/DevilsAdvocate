@@ -43,6 +43,10 @@ public sealed class OverlayConfig
 	public double WarnSeconds { get; set; } = 3.0;
 	/// <summary>Pulse the panel in the warning window and flash it when a spawn happens.</summary>
 	public bool SpawnCue { get; set; } = true;
+	/// <summary>The cue also flashes a red frame around the whole game window.</summary>
+	public bool BorderCue { get; set; } = true;
+	/// <summary>Thickness of that frame in pixels.</summary>
+	public double BorderCueThickness { get; set; } = 10;
 	/// <summary>Show daggers hit / daggers fired for the current run.</summary>
 	public bool ShowAccuracy { get; set; } = true;
 	public bool ShowInReplays { get; set; } = true;

@@ -75,6 +75,7 @@ public sealed class OverlayWindow : Window
 	private readonly ScaleTransform _barScale = new(1, 1);
 	private readonly ScaleTransform _countdownScale = new(1, 1);
 
+	private BorderCue? _borderCue;
 	private IntPtr _hwnd;
 	private Matrix _fromDevice = Matrix.Identity;
 	private bool _userHidden;
@@ -299,6 +300,12 @@ public sealed class OverlayWindow : Window
 		Native.RegisterHotKey(_hwnd, HotkeyToggle, mods, Native.VK_F9);
 		Native.RegisterHotKey(_hwnd, HotkeyQuit, mods, Native.VK_F10);
 		Native.RegisterHotKey(_hwnd, HotkeyBorderless, mods, Native.VK_F11);
+
+		if (_config.ShowSpawns && _config.SpawnCue && _config.BorderCue)
+		{
+			_borderCue = new BorderCue(this, HotColor, _config.BorderCueThickness);
+			_borderCue.SetArea(GameArea());
+		}
 	}
 
 	private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -328,6 +335,7 @@ public sealed class OverlayWindow : Window
 			Native.UnregisterHotKey(_hwnd, HotkeyBorderless);
 		}
 
+		_borderCue?.Close();
 		_memory?.Dispose();
 	}
 
@@ -339,6 +347,7 @@ public sealed class OverlayWindow : Window
 		if (_frame % 60 == 0 && _hwnd != IntPtr.Zero)
 		{
 			Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+			_borderCue?.BringToTop();
 			if (_memory != null && !_locating && !Native.IsWindow(_gameHwnd))
 				_gameHwnd = _memory.FindMainWindow();
 		}
@@ -369,6 +378,7 @@ public sealed class OverlayWindow : Window
 			return;
 		}
 
+		RunRecorder.Shared.Update(stats);
 		Present(stats);
 	}
 
@@ -387,6 +397,7 @@ public sealed class OverlayWindow : Window
 		bool replay = _config.ShowInReplays && stats.GameStatus is >= 5 and <= 8;
 		if (!lobby && !playing && !dead && !replay)
 		{
+			ApplyCue(0, 0);
 			ShowRoot(false);
 			return;
 		}
@@ -452,43 +463,17 @@ public sealed class OverlayWindow : Window
 		});
 	}
 
-	/// <summary>
-	/// Switches to the font the game itself ships (core/goethebold.ttf). The file is copied to our own
-	/// folder and loaded from there, so the overlay never holds a lock on the game's files.
-	/// </summary>
+	/// <summary>Switches to the font the game itself ships, once it can be found.</summary>
 	private void TryUseGameFont(string? gameDirectory)
 	{
 		if (_gameFontApplied)
 			return;
 
-		try
+		// No game font yet: the fallback serif stays.
+		if (GameFont.TryLoad(gameDirectory) is FontFamily family)
 		{
-			string cacheDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DevilsAdvocate");
-			string cached = Path.Combine(cacheDirectory, "goethebold.ttf");
-			if (!string.IsNullOrEmpty(gameDirectory))
-			{
-				string source = Path.Combine(gameDirectory, "core", "goethebold.ttf");
-				if (File.Exists(source) && (!File.Exists(cached) || new FileInfo(cached).Length != new FileInfo(source).Length))
-				{
-					Directory.CreateDirectory(cacheDirectory);
-					File.Copy(source, cached, true);
-				}
-			}
-
-			if (!File.Exists(cached))
-				return;
-
-			Uri uri = new(cached);
-			string? family = new GlyphTypeface(uri).FamilyNames.Values.FirstOrDefault();
-			if (string.IsNullOrEmpty(family))
-				return;
-
-			FontFamily = new FontFamily(uri.AbsoluteUri + "#" + family);
+			FontFamily = family;
 			_gameFontApplied = true;
-		}
-		catch
-		{
-			// No game font: the fallback serif stays.
 		}
 	}
 
@@ -729,6 +714,7 @@ public sealed class OverlayWindow : Window
 		_edgeBrush.Color = Lerp(EdgeColor, HotColor, edge);
 		_glow.Color = Lerp(Colors.Black, HotColor, edge);
 		_glow.BlurRadius = 8 + 12 * edge;
+		_borderCue?.SetIntensity(_userHidden ? 0 : edge);
 
 		double scale = 1 + 0.14 * pulse;
 		_countdownScale.ScaleX = scale;
@@ -849,6 +835,8 @@ public sealed class OverlayWindow : Window
 			panelLeft = left ? area.Left + _config.EdgeMargin : area.Right - _config.EdgeMargin - panelWidth;
 			panelTop = area.Top + _config.Y;
 		}
+
+		_borderCue?.SetArea(GameArea());
 
 		if (Math.Abs(Left - (panelLeft - GlowMargin)) > 0.5)
 			Left = panelLeft - GlowMargin;
